@@ -1,5 +1,5 @@
 use super::key::LodKey;
-use super::loader::{lod_aabb, GenerateLodMesh, LodLoader, LodNode};
+use super::loader::{lod_aabb, GenerateLodMesh, LodLoader, LodNode, RemeshLodMesh};
 use super::state::{lod_state, ChunkState, ChunkStates, LodState};
 use crate::chunk::ChunkCoordinate;
 use crate::chunk_loader::ChunkLoader;
@@ -12,6 +12,7 @@ use crate::group::ChunkGroup;
 use bevy::asset::Assets;
 use bevy::camera::visibility::Visibility;
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::Children;
 use bevy::ecs::query::Added;
 use bevy::ecs::query::With;
 use bevy::ecs::query::Without;
@@ -34,11 +35,13 @@ pub(super) const LOD_APPLY_TIME_BUDGET: Duration = Duration::from_millis(2);
 // From this level up, water draws with the opaque meshes: nearly opaque this far out, and blended draws aren't batched.
 pub(crate) const SOLID_WATER_LEVEL: u8 = 2;
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn load_lods(
     mut commands: Commands,
     mut lods: ResMut<LodLoader>,
     materials: Res<crate::material::TerrainMaterials>,
     mut nodes_query: Query<(Entity, &LodNode, &mut GenerateLodMesh)>,
+    mut remeshing: Query<(Entity, &LodNode, &mut RemeshLodMesh), Without<GenerateLodMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let start = Instant::now();
@@ -47,62 +50,84 @@ pub(crate) fn load_lods(
         let Some(result) = futures::check_ready(&mut generate.task) else {
             continue;
         };
-
-        let has_mesh = result.is_some();
-        if let Some(chunk_meshes) = result {
-            commands.entity(entity).insert(lod_aabb());
-            // open sea is all water, with no opaque faces to upload
-            if chunk_meshes.opaque.count_vertices() > 0 {
-                commands.entity(entity).insert((
-                    crate::group::SolidTerrain,
-                    Mesh3d(meshes.add(chunk_meshes.opaque)),
-                    MeshMaterial3d(materials.solid_chunk.clone()),
-                ));
-            }
-            if let Some(cutout) = chunk_meshes.cutout {
-                commands.entity(entity).with_children(|parent| {
-                    parent.spawn((
-                        Mesh3d(meshes.add(cutout)),
-                        MeshMaterial3d(lods.material.clone()),
-                        Transform::default(),
-                        lod_aabb(),
-                    ));
-                });
-            }
-            if let Some(water_mesh) = chunk_meshes.water {
-                let solid = node.key.level >= SOLID_WATER_LEVEL;
-                let water_material = if solid {
-                    &lods.solid_water_material
-                } else {
-                    &lods.water_material
-                }
-                .clone();
-                commands.entity(entity).with_children(|parent| {
-                    let mut water = parent.spawn((
-                        Mesh3d(meshes.add(water_mesh)),
-                        MeshMaterial3d(water_material),
-                        Transform::default(),
-                        lod_aabb(),
-                    ));
-                    if solid {
-                        water.insert(SolidWater);
-                    }
-                });
-            }
-        }
-        if has_mesh {
-            commands.entity(entity).remove::<GenerateLodMesh>();
-        } else {
-            // meshed to nothing, so it needs no entity
-            commands.entity(entity).despawn();
-            lods.add_node(node.key, None);
-        }
-        lods.dirty_areas.push(node.key);
-
+        commands.entity(entity).remove::<GenerateLodMesh>();
+        attach(&mut commands, &mut lods, &materials, &mut meshes, entity, node.key, result);
         if start.elapsed() >= LOD_APPLY_TIME_BUDGET {
-            break;
+            return;
         }
     }
+
+    for (entity, node, mut remesh) in remeshing.iter_mut() {
+        let Some(result) = futures::check_ready(&mut remesh.task) else {
+            continue;
+        };
+        commands
+            .entity(entity)
+            .remove::<(RemeshLodMesh, crate::group::SolidTerrain, Mesh3d, MeshMaterial3d<crate::material::ChunkMaterial>)>()
+            .despawn_related::<Children>();
+        attach(&mut commands, &mut lods, &materials, &mut meshes, entity, node.key, result);
+        if start.elapsed() >= LOD_APPLY_TIME_BUDGET {
+            return;
+        }
+    }
+}
+
+// Gives the node's entity its meshes, or with nothing to draw, despawns it and keeps the node as empty.
+fn attach(
+    commands: &mut Commands,
+    lods: &mut LodLoader,
+    materials: &crate::material::TerrainMaterials,
+    meshes: &mut Assets<Mesh>,
+    entity: Entity,
+    key: LodKey,
+    result: Option<crate::generate::generator::ChunkMeshes>,
+) {
+    let Some(chunk_meshes) = result else {
+        commands.entity(entity).despawn();
+        lods.add_node(key, None);
+        lods.dirty_areas.push(key);
+        return;
+    };
+    commands.entity(entity).insert(lod_aabb());
+    // open sea is all water, with no opaque faces to upload
+    if chunk_meshes.opaque.count_vertices() > 0 {
+        commands.entity(entity).insert((
+            crate::group::SolidTerrain,
+            Mesh3d(meshes.add(chunk_meshes.opaque)),
+            MeshMaterial3d(materials.solid_chunk.clone()),
+        ));
+    }
+    if let Some(cutout) = chunk_meshes.cutout {
+        commands.entity(entity).with_children(|parent| {
+            parent.spawn((
+                Mesh3d(meshes.add(cutout)),
+                MeshMaterial3d(lods.material.clone()),
+                Transform::default(),
+                lod_aabb(),
+            ));
+        });
+    }
+    if let Some(water_mesh) = chunk_meshes.water {
+        let solid = key.level >= SOLID_WATER_LEVEL;
+        let water_material = if solid {
+            &lods.solid_water_material
+        } else {
+            &lods.water_material
+        }
+        .clone();
+        commands.entity(entity).with_children(|parent| {
+            let mut water = parent.spawn((
+                Mesh3d(meshes.add(water_mesh)),
+                MeshMaterial3d(water_material),
+                Transform::default(),
+                lod_aabb(),
+            ));
+            if solid {
+                water.insert(SolidWater);
+            }
+        });
+    }
+    lods.dirty_areas.push(key);
 }
 
 pub(crate) fn retire_lods(

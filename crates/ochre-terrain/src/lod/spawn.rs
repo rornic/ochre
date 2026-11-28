@@ -1,5 +1,5 @@
 use super::key::LodKey;
-use super::loader::{lod_transform, GenerateLodMesh, LodLoader, LodNode};
+use super::loader::{lod_transform, GenerateLodMesh, LodLoader, LodNode, RemeshLodMesh};
 use super::selection::{spawn_order, LOD_RESORT_INTERVAL};
 use super::state::{lod_state, ChunkStates, LodState};
 use crate::chunk::CHUNK_SIZE;
@@ -50,6 +50,22 @@ pub(crate) fn spawn_lods(
     }
 
     let task_pool = AsyncComputeTaskPool::get();
+    for (min, max) in std::mem::take(&mut lods.remesh) {
+        for (&key, &entity) in &lods.nodes {
+            let Some(entity) = entity else { continue };
+            let (from, to) = reach_of(key);
+            if from.cmpgt(max).any() || to.cmplt(min).any() {
+                continue;
+            }
+            let regions = world.region_store.clone();
+            let flora = Some(lods.layout.flora_fade());
+            commands.entity(entity).try_insert(RemeshLodMesh {
+                task: task_pool.spawn(async move {
+                    generate_lod_mesh(regions, key, flora).map(crate::group::pack_group)
+                }),
+            });
+        }
+    }
     let max_in_flight = LOD_TASKS_PER_THREAD * task_pool.thread_num();
     let mut in_flight = pending.iter().count();
     let mut empty_nodes = 0;
@@ -103,15 +119,20 @@ pub(crate) fn spawn_lods(
     }
 }
 
+// The x, z blocks whose ground, trees and rocks `key`'s mesh can read: a cell past its edges, a block for slopes, and trees just outside reaching in.
+fn reach_of(key: LodKey) -> (I64Vec2, I64Vec2) {
+    let min = key.min_block();
+    let margin = key.cell_size() + 1 + TREE_REACH;
+    let width = key.width() * CHUNK_SIZE as i64;
+    (I64Vec2::new(min.x, min.z) - margin, I64Vec2::new(min.x, min.z) + width - 1 + margin)
+}
+
 // Whether `key` has nothing to draw, from already-sampled data so it runs on the main thread; wrong if LODs show edits.
 pub(super) fn known_empty(key: LodKey, regions: &RegionStore) -> bool {
     let min = key.min_block();
     let cell = key.cell_size();
     let width = key.width() * CHUNK_SIZE as i64;
-    // meshes sample a cell past the node's edges, a block either side for slopes, and trees just outside can reach in
-    let margin = cell + 1 + TREE_REACH;
-    let min_xz = I64Vec2::new(min.x, min.z) - margin;
-    let max_xz = I64Vec2::new(min.x, min.z) + width - 1 + margin;
+    let (min_xz, max_xz) = reach_of(key);
     let range = if cell >= COARSE_CELL {
         regions.column_height_range(key)
     } else {

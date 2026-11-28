@@ -714,3 +714,30 @@ fn flora_shrinks_away_from_within_full_detail_to_within_level_one() {
     // and those that outlast full detail are the tall ones a LOD node draws
     assert!(fade.gone_at(0.6) <= fade.mid && fade.gone_at(0.8) > fade.mid);
 }
+
+#[test]
+fn a_hidden_far_tree_leaves_the_lod_nodes_round_it() {
+    use crate::chunk::ChunkCoordinate;
+    use crate::generate::{generator::generate_lod_mesh, region_store::RegionStore, trees::trees_near};
+    use bevy::math::I64Vec2;
+    use std::sync::Arc;
+
+    let noise = ochre_world::worldmap::test_terrain(1);
+    let (shown, hidden) = (Arc::new(RegionStore::new(noise.clone())), Arc::new(RegionStore::new(noise)));
+    let mut heights = shown.sampler();
+    let tree = trees_near(shown.terrain(), &mut heights, I64Vec2::splat(-100), I64Vec2::splat(100))
+        .into_iter()
+        .max_by_key(|t| t.trunk)
+        .expect("no trees near the centre");
+    let column = I64Vec2::new(tree.base.x, tree.base.z);
+    hidden.hide_far_tree(column);
+    assert!(shown.draws_far_tree(column) && !hidden.draws_far_tree(column));
+    let vertices = |regions: &Arc<RegionStore>, key: LodKey| {
+        generate_lod_mesh(regions.clone(), key, None).map_or(0, |m| m.opaque.count_vertices() + m.cutout.map_or(0, |c| c.count_vertices()))
+    };
+    for level in 1..=2 {
+        let key = LodKey::containing(ChunkCoordinate::containing(tree.base), level);
+        let (with, without) = (vertices(&shown, key), vertices(&hidden, key));
+        assert!(without < with, "level {level}: {with} vertices with the tree and {without} without");
+    }
+}

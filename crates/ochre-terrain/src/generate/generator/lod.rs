@@ -250,7 +250,8 @@ impl LodBlocks {
                     size,
                     last: None,
                 };
-                let trees = trees_near(noise, &mut ground, min, min + span + cell);
+                let mut trees = trees_near(noise, &mut ground, min, min + span + cell);
+                trees.retain(|t| regions.draws_far_tree(I64Vec2::new(t.base.x, t.base.z)));
                 if cell <= ROCK_MAX_CELL {
                     for rock in rocks_near(noise, &mut ground, min, min + span + cell, cell) {
                         plant_rock(&mut cells, base, cell, &rock);
@@ -392,6 +393,7 @@ impl LodBlocks {
         if trees_may_reach(base.y - cell, base.y + span, lowest, highest) {
             let min = I64Vec2::new(base.x, base.z) - cell;
             trees = trees_near(regions.terrain(), &mut heights, min, min + span + cell);
+            trees.retain(|t| regions.draws_far_tree(I64Vec2::new(t.base.x, t.base.z)));
             for tree in &trees {
                 plant_tree(&mut cells, base, cell, tree);
             }
