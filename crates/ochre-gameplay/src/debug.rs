@@ -207,7 +207,7 @@ fn toggle_overlay(
 }
 
 // The render passes' `kind` ("elapsed_cpu" or "elapsed_gpu") in ms, the costliest first, and the top-level ones' sum.
-fn render_passes(diagnostics: &DiagnosticsStore, kind: &str) -> (f64, Vec<(String, f64)>) {
+pub(crate) fn render_passes(diagnostics: &DiagnosticsStore, kind: &str) -> (f64, Vec<(String, f64)>) {
     let suffix = format!("/{kind}");
     let mut passes: Vec<_> = diagnostics
         .iter()

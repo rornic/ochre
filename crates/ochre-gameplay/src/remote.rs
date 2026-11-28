@@ -180,6 +180,8 @@ fn state(
         "day": clock.map(|c| c.days()),
         "weather": weather.map(|w| json!({ "rain": w.rain, "snow": w.snow, "cloud": w.cloud, "storm": w.storm })),
         "fps": fps,
+        // ms per render pass on the GPU, the costliest first, when `DebugOverlayPlugin` is on
+        "gpu_passes": diagnostics.as_ref().map(|d| crate::debug::render_passes(d, "elapsed_gpu").1),
         "chunks": chunks.iter().count(),
         "lod_nodes": lods.iter().count(),
         "settled": remote.settled(),
