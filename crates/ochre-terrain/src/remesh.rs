@@ -220,7 +220,7 @@ pub(crate) fn apply_remeshes(
         let Some(mut remeshed) = futures::check_ready(&mut remesh.task) else {
             continue;
         };
-        let floor = crate::floor::Floor::new(std::mem::take(&mut remeshed.meshes.floor));
+        let floor = crate::floor::Floor::with_drawn(std::mem::take(&mut remeshed.meshes.floor), std::mem::take(&mut remeshed.meshes.floor_drawn));
         let mut group = commands.entity(entity);
         group
             .remove::<(RemeshGroup, Mesh3d, crate::floor::Floor)>()
