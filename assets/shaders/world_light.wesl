@@ -43,6 +43,8 @@ const BRUSH_REACH: f32 = 0.45;
 const BAND: f32 = 1.1;
 const BAND_GROWTH: f32 = 0.01;
 const HALF_TONE: f32 = 0.5;
+// The band's two extra lookups are paid only this near, in blocks, fading out over the range: past it a shadow keeps its wobbled edge alone.
+const BAND_REACH: vec2<f32> = vec2<f32>(64.0, 128.0);
 
 // `offset` slid onto the face's plane, so a moved lookup doesn't sink into a slope and shadow itself.
 fn along_face(offset: vec2<f32>, normal: vec3<f32>) -> vec4<f32> {
@@ -55,7 +57,8 @@ fn painted_shadow(world_position: vec4<f32>, normal: vec3<f32>, view_z: f32, fra
     let wobble = vec2<f32>(value_noise(xz), value_noise(xz + 17.3)) - 0.5;
     let at = world_position + along_face(wobble * 2.0 * BRUSH_REACH, normalize(normal));
     let core = fetch_directional_shadow(SUN_LIGHT, at, normal, view_z, frag_coord);
-    if core > 0.99 {
+    let near = 1.0 - smoothstep(BAND_REACH.x, BAND_REACH.y, -view_z);
+    if core > 0.99 || near <= 0.0 {
         return core;
     }
     let turn = value_noise(xz * 0.5 + 41.7) * 6.2832;
@@ -64,7 +67,7 @@ fn painted_shadow(world_position: vec4<f32>, normal: vec3<f32>, view_z: f32, fra
     let ahead = fetch_directional_shadow(SUN_LIGHT, at + side, normal, view_z, frag_coord);
     let behind = fetch_directional_shadow(SUN_LIGHT, at - side, normal, view_z, frag_coord);
     let near_light = max(ahead, behind);
-    return mix(core, max(core, HALF_TONE), smoothstep(0.3, 0.7, near_light));
+    return mix(core, max(core, HALF_TONE), smoothstep(0.3, 0.7, near_light) * near);
 }
 
 fn sun_shadow(world_position: vec4<f32>, normal: vec3<f32>, frag_coord: vec2<f32>) -> f32 {
