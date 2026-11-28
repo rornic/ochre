@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use bevy::math::{I64Vec2, I64Vec3, IVec3};
@@ -85,6 +85,8 @@ pub struct RegionStore {
     // which slots exist, held only briefly: never while a region is computed
     lru: RwLock<RegionLru>,
     columns: ColumnCache,
+    // trunk columns of trees LOD nodes leave out, see `hide_far_tree`
+    hidden_far_trees: RwLock<HashSet<I64Vec2>>,
 }
 
 impl RegionStore {
@@ -94,6 +96,7 @@ impl RegionStore {
             stamp: OnceLock::new(),
             lru: RwLock::new(RegionLru::new(RESIDENT_REGION_CAP)),
             columns: ColumnCache::default(),
+            hidden_far_trees: RwLock::default(),
         }
     }
 
@@ -104,6 +107,16 @@ impl RegionStore {
     /// Sets what a game stamps into every chunk and LOD node generated from now on; set it before any are, as only the first is kept.
     pub fn set_stamp(&self, stamp: Arc<dyn Stamp>) {
         let _ = self.stamp.set(stamp);
+    }
+
+    /// Leaves the tree whose trunk stands in `column` out of LOD nodes meshed from now on, as when a game has taken it out of its chunks with block edits; `LodLoader::remesh_around` redraws nodes already built.
+    pub fn hide_far_tree(&self, column: I64Vec2) {
+        self.hidden_far_trees.write().unwrap().insert(column);
+    }
+
+    /// Whether LOD nodes draw the tree whose trunk stands in `column`.
+    pub fn draws_far_tree(&self, column: I64Vec2) -> bool {
+        !self.hidden_far_trees.read().unwrap().contains(&column)
     }
 
     /// Runs the game's stamp, if any, over a chunk or LOD node; `set` keeps a block only where `stamp_fits`.

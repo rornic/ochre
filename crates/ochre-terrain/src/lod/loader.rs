@@ -14,7 +14,7 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::query::With;
 use bevy::ecs::system::Query;
-use bevy::math::Vec3;
+use bevy::math::{I64Vec2, Vec3};
 use bevy::platform::collections::HashMap;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::Resource;
@@ -35,6 +35,12 @@ impl LodNode {
 
 #[derive(Component)]
 pub struct GenerateLodMesh {
+    pub(super) task: Task<Option<ChunkMeshes>>,
+}
+
+/// A built node meshed again in place, its old meshes kept until the new are ready.
+#[derive(Component)]
+pub(crate) struct RemeshLodMesh {
     pub(super) task: Task<Option<ChunkMeshes>>,
 }
 
@@ -61,6 +67,8 @@ pub struct LodLoader {
     pub(super) retiring: Vec<LodKey>,
     // areas whose nodes and chunks need their visibility rechecked
     pub(super) dirty_areas: Vec<LodKey>,
+    // x, z block areas whose built nodes are to be meshed again, see `remesh_around`
+    pub(super) remesh: Vec<(I64Vec2, I64Vec2)>,
     pub(super) refresh_all: bool,
     pub(super) material: Handle<ChunkMaterial>,
     pub(super) water_material: Handle<WaterMaterial>,
@@ -157,6 +165,11 @@ impl LodLoader {
         }
     }
 
+    /// Meshes again, in place, every built node that could draw anything in `min..=max` (x, z blocks), as after `RegionStore::hide_far_tree`.
+    pub fn remesh_around(&mut self, min: I64Vec2, max: I64Vec2) {
+        self.remesh.push((min, max));
+    }
+
     /// The render distance as set, which `set_render_distance` never goes below.
     pub fn set_render_distance_chunks(&self) -> f32 {
         self.set_layout.render_distance()
@@ -208,6 +221,7 @@ impl LodLoader {
             to_spawn: Vec::new(),
             retiring: Vec::new(),
             dirty_areas: Vec::new(),
+            remesh: Vec::new(),
             refresh_all: false,
             material,
             water_material,
