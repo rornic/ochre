@@ -1074,3 +1074,16 @@ Sprint and high generate about 5,100 and 5,690 chunks a second in all three. The
 The slow gust band (`gust_at`'s second `sin` in `foliage.wesl`, per swaying vertex) costs nothing measurable. The sandbox under `xvfb-run` on the RTX 2060, `OCHRE_STATS=1 OCHRE_NOVSYNC=1` at the same spot at noon, median of the last 120 readouts of 70 s runs, four alternating pairs with the band and without: GPU 7.88, 7.95, 8.01, 8.02 ms against 7.93, 7.97, 8.02, 8.02, shadow passes 2.19 to 2.23 against 2.20 to 2.23, main opaque 1.65 to 1.68 against 1.65 to 1.69.
 
 Hummock and gully views, `bench` with the feature against the same build with it switched off, three pairs each. The hummock view tried before (seed 42 at (-2532, 1820)) and the densest one `worldview features` finds near it (-1220, 1444) are all lake: the probe counts relief under water, which the ground leaves out, and 36 of 39 swamp samples across seed 42 are lake. A dry swamp view, seed 42 at (-8000, -10000), 11% of samples hummocks: chunk vertices 847,179 to 841,481 with hummocks (0.99 times), generation 745 to 753 ms either way, but meshing 486 to 489 ms against 610 to 614 ms, 26% dearer in every pair. Why the sculpted ground costs more over tussocks with fewer vertices was not found. LOD 137,933 to 138,408 vertices, within 1% in time. The gully view, seed 7 at (7396, 10548), 32% of samples swales: chunk vertices 840,793 to 824,452 (0.98 times), meshing 884 to 886 against 893 to 897 ms (1%), generation and LOD level.
+
+## Leaves shaded once a pixel (2026-11-28)
+
+The cutout part of a chunk (leaves and plants) discarded its holes in the main pass, which costs the GPU its early depth test, so every leaf layer under a pixel ran the whole fragment shader before failing the depth test. The depth prepass already cuts the same holes and fades, so after it the cutout pipeline now tests depth `Equal`, writes none, and compiles its discards out (`DEPTH_EQUAL` in `ChunkMaterial::specialize`). Views without a depth prepass keep the discarding pipeline.
+
+Woodland on seed 1782444560, eye 45 blocks over (-4990, -1300) looking down at 22 degrees, noon, clear sky, on the RTX 2060 under `xvfb-run` with `OCHRE_NOVSYNC=1`, read from `ochre.state`'s `gpu_passes` three times 3 s apart after settling (the three readings within 0.1 ms):
+
+| | 1920x1080 | 3440x1440 |
+|---|---|---|
+| `main_opaque_pass_3d` before | 11.6 ms | 21.6 ms |
+| after | 7.7 ms | 14.0 ms |
+
+Other passes are unchanged (shadows 5.6 and 6.2 ms, prepass 1.3 and 1.8 ms). The 1080p shots differ in 0.07% of pixels (birds and TAA), and leaves seen from under the canopy keep their holes with no speckle where the two passes' depths could disagree: both run the same sway and curve in the same order.
