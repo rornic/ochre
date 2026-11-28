@@ -5,13 +5,13 @@ use bevy::{
         CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
         ImageSamplerDescriptor, ImageType,
     },
-    pbr::{MaterialPipeline, MaterialPipelineKey},
+    pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
     prelude::*,
     reflect::TypePath,
     render::{
         mesh::MeshVertexBufferLayoutRef,
         render_resource::{
-            AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+            AsBindGroup, CompareFunction, Extent3d, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
             TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
         },
         storage::ShaderBuffer,
@@ -317,6 +317,16 @@ impl Material for ChunkMaterial {
         // no discard at all, so the GPU keeps its early depth test, see `ChunkMaterial::opaque`
         if key.bind_group_data.opaque {
             defs.push("OPAQUE_SOLID".into());
+        }
+        // the depth prepass already cut the holes and fades, so the main pass draws only where it matched and keeps
+        // early depth, shading each pixel once instead of every leaf layer behind it
+        let prepass = descriptor.vertex.shader_defs.contains(&"PREPASS_PIPELINE".into());
+        if !key.bind_group_data.opaque && !prepass && key.mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) {
+            if let Some(depth) = &mut descriptor.depth_stencil {
+                depth.depth_compare = Some(CompareFunction::Equal);
+                depth.depth_write_enabled = Some(false);
+                defs.push("DEPTH_EQUAL".into());
+            }
         }
         push_shader_defs(descriptor, &defs);
         specialize_shadow(descriptor, key.bind_group_data.non_cutout);
@@ -632,8 +642,8 @@ mod tests {
 
     #[test]
     fn the_opaque_shaders_compile_every_discard_out() {
-        // the GPU drops its early depth test for a shader that may discard, so none may be left in
-        for (path, open) in [("shaders/world.wesl", "@if(!OPAQUE_SOLID) {"), ("shaders/world_prepass.wesl", "@if(!VIEW_PROJECTION_ORTHOGRAPHIC && !OPAQUE_SOLID) {")] {
+        // the GPU drops its early depth test for a shader that may discard, so none may be left in solid or depth-equal ones
+        for (path, open) in [("shaders/world.wesl", "@if(!OPAQUE_SOLID && !DEPTH_EQUAL) {"), ("shaders/world_prepass.wesl", "@if(!VIEW_PROJECTION_ORTHOGRAPHIC && !OPAQUE_SOLID) {")] {
             let source = std::fs::read_to_string(asset(path)).unwrap();
             let start = source.find(open).unwrap_or_else(|| panic!("no {open} in {path}"));
             let mut depth = 0;
