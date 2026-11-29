@@ -95,8 +95,8 @@ pub(crate) fn material_array(dir: &str, anisotropy: u16) -> Image {
     image
 }
 
-// Appends `levels` - 1 box-filtered mips, averaged in linear light and alpha-weighted; uncovered texels average plain.
-fn mip_tiles(image: &mut Image, levels: u32) {
+/// Appends `levels` - 1 box-filtered mips to an 8-bit sRGB RGBA image, averaged in linear light and alpha-weighted; uncovered texels average plain. A game gives its own painted images the land's mips with it.
+pub fn mip_tiles(image: &mut Image, levels: u32) {
     let (mut width, mut height) = (image.width() as usize, image.height() as usize);
     let data = image.data.get_or_insert_with(Vec::new);
     let mut level = data.clone();
