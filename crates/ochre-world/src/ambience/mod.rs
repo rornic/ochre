@@ -42,6 +42,7 @@ impl Plugin for AmbiencePlugin {
             app.add_plugins(SurroundingsPlugin);
         }
         app.add_audio_source::<Wind>()
+            .init_resource::<LoopTrims>()
             .add_systems(Startup, (wind::play_wind, play_loops))
             .add_systems(
                 Update,
@@ -236,6 +237,24 @@ fn sense_surroundings(
     };
 }
 
+/// How loud each recorded loop plays, as a share of its own level: 1 by default. A game that plays its own leaf sounds sets `leaves` to 0.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct LoopTrims {
+    pub leaves: f32,
+}
+
+impl Default for LoopTrims {
+    fn default() -> Self {
+        Self { leaves: 1.0 }
+    }
+}
+
+impl LoopTrims {
+    fn of(&self, kind: Loop) -> f32 {
+        if kind == Loop::Leaves { self.leaves.max(0.0) } else { 1.0 }
+    }
+}
+
 /// A recorded loop, and how loud it plays at most, as the files are all levelled alike.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Loop {
@@ -302,13 +321,14 @@ fn play_loops(mut commands: Commands, assets: Res<AssetServer>) {
 fn mix_loops(
     time: Res<Time>,
     around: Res<Surroundings>,
+    trims: Res<LoopTrims>,
     mut loops: Query<(&Loop, &mut AudioSink)>,
 ) {
     let follow = 1.0 - (-time.delta_secs() / LOOP_FOLLOW_SECONDS).exp();
     for (kind, mut sink) in &mut loops {
         let current = sink.volume().to_linear();
         // square-rooted, as loudness goes by power: a third the thickness is about 5 dB quieter, not 10
-        let wanted = kind.level(&around).sqrt() * kind.gain();
+        let wanted = kind.level(&around).sqrt() * kind.gain() * trims.of(*kind);
         let volume = current + (wanted - current) * follow;
         sink.set_volume(Volume::Linear(volume));
         // a loop no one can hear is paused, so it isn't decoded for nothing
