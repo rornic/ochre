@@ -75,7 +75,7 @@ To redraw one plant and leave the other layers as committed: `python foliage.py 
 
 ## Bark
 
-`log_bark` isn't SDXL either: `python bark.py` paints it as brush strokes (warm plates between dark furrows) to `out/512/LogBark.png`, then `python materials.py LogBark` installs it. `--style soft` and `--style lichen` write variants to `out/bark_<style>.png` to compare. Its mean is a little over a log's lightest bark, since a trunk's sides multiply it by 0.7 to 1 (`docs/materials.md`).
+`log_bark` isn't SDXL either: `python bark.py` paints it to `out/512/LogBark.png`, then `python materials.py LogBark` installs it. It is a Voronoi net of long ridges on a torus, so it tiles both ways, with furrows thinned where they run across the trunk so the ridges taper into each other rather than stacking like brickwork. `--style` writes the variants to `out/bark_<style>.png` to compare: `faint` (shallower furrows, near plain brown up close), `fine` (twice the ridges, as a half-size tile would give), `pine` (broad plates between cracks) and `wash` (long tonal strokes, barely furrowed). Judge them on a trunk at two blocks, where a side shows about 13px of the layer: a furrow narrower than that, or near black, reads as a scratch. Its mean is a little over a log's lightest bark, since a trunk's sides multiply it by 0.7 to 1 (`docs/materials.md`). A game's own props that draw the bark need repainting after it changes.
 
 ## Steppe ground
 
