@@ -52,6 +52,7 @@ impl Plugin for WeatherPlugin {
         .add_audio_source::<Thunder>()
         .init_resource::<TimeOfDay>()
         .init_resource::<DaylightShare>()
+        .init_resource::<RainCover>()
         .insert_resource(Weather {
             calm: self.clear_sky,
             ..default()
@@ -481,21 +482,42 @@ fn spawn_weather(
         bolt,
     });
     commands.spawn((
-        RainLoop,
+        RainLoop { muffled: false },
         AudioPlayer::<AudioSource>(assets.load("sounds/rain.ogg")),
+        PlaybackSettings::LOOP.with_volume(Volume::SILENT),
+    ));
+    commands.spawn((
+        RainLoop { muffled: true },
+        AudioPlayer::<AudioSource>(assets.load("sounds/rain_muffled.ogg")),
         PlaybackSettings::LOOP.with_volume(Volume::SILENT),
     ));
 }
 
-/// The loop of rain on the garden, `sounds/rain.ogg`, as loud as the rain is heavy.
+/// How far the listener is under cover from the rain, 0 in the open to 1 under a roof: the rain's sound crossfades to `sounds/rain_muffled.ogg`. A game sets it; the engine never does.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct RainCover(pub f32);
+
+/// The loop of rain on the garden, `sounds/rain.ogg`, as loud as the rain is heavy, or its muffled take heard from under cover.
 #[derive(Component)]
-struct RainLoop;
+struct RainLoop {
+    muffled: bool,
+}
 
 // Rain loop loudness as recorded and wanted at full rain, in LUFS: its drips stand 25 dB over its bed.
 const RAIN_LOUDNESS: (f32, f32) = (-31.3, -31.5);
+// The muffled take's loudness as recorded and wanted under cover at full rain: quieter than in the open, but not as much quieter as the low pass alone left it.
+const MUFFLED_LOUDNESS: (f32, f32) = (-49.3, -40.0);
 // How long the rain's sound takes to follow the rain, in seconds, and the volume below which a loop is paused.
 const RAIN_FOLLOW_SECONDS: f32 = 1.5;
 const RAIN_SILENT: f32 = 1e-3;
+
+/// The volume of the open or `muffled` rain loop when it rains `rain` hard with the listener `cover` under cover, crossfaded by power.
+fn rain_loop_volume(rain: f32, cover: f32, muffled: bool) -> f32 {
+    match muffled {
+        false => rain_volume(rain) * (1.0 - cover).sqrt(),
+        true => rain_volume(rain) * cover.sqrt() * 10f32.powf((MUFFLED_LOUDNESS.1 - MUFFLED_LOUDNESS.0 - (RAIN_LOUDNESS.1 - RAIN_LOUDNESS.0)) / 20.0),
+    }
+}
 
 /// The volume the rain loop plays at when it rains `rain` hard, 0..1.
 fn rain_volume(rain: f32) -> f32 {
@@ -504,10 +526,11 @@ fn rain_volume(rain: f32) -> f32 {
     rain.clamp(0.0, 1.0).sqrt() * gain
 }
 
-fn mix_rain(time: Res<Time>, weather: Res<Weather>, mut rain: Query<&mut AudioSink, With<RainLoop>>) {
-    let wanted = rain_volume(weather.rain) * AMBIENCE_TRIM;
+fn mix_rain(time: Res<Time>, weather: Res<Weather>, cover: Res<RainCover>, mut rain: Query<(&mut AudioSink, &RainLoop)>) {
     let follow = 1.0 - (-time.delta_secs() / RAIN_FOLLOW_SECONDS).exp();
-    for mut sink in &mut rain {
+    let cover = cover.0.clamp(0.0, 1.0);
+    for (mut sink, rain_loop) in &mut rain {
+        let wanted = rain_loop_volume(weather.rain, cover, rain_loop.muffled) * AMBIENCE_TRIM;
         let volume = sink.volume().to_linear();
         let volume = volume + (wanted - volume) * follow;
         sink.set_volume(Volume::Linear(volume));
@@ -1109,6 +1132,12 @@ mod tests {
             ..default()
         };
         assert_eq!(rain_volume(snowing.rain), 0.0);
+        // in the open only the open loop plays, under a roof only the muffled one, quieter
+        assert_eq!((rain_loop_volume(1.0, 0.0, false), rain_loop_volume(1.0, 0.0, true)), (rain_volume(1.0), 0.0));
+        assert_eq!(rain_loop_volume(1.0, 1.0, false), 0.0);
+        let heard = |volume: f32, recorded: f32| 20.0 * volume.log10() + recorded;
+        let (open, roofed) = (heard(rain_loop_volume(1.0, 0.0, false), RAIN_LOUDNESS.0), heard(rain_loop_volume(1.0, 1.0, true), MUFFLED_LOUDNESS.0));
+        assert!(open - roofed > 6.0 && open - roofed < 12.0, "{open} in the open, {roofed} under cover");
         assert!(snowing.sheltering());
     }
 
