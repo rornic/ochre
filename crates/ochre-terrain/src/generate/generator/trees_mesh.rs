@@ -21,6 +21,10 @@ const BRANCH: f32 = 0.4;
 const BRANCH_MIN: f32 = 0.08;
 const LONE_BRANCH_RADIUS: f32 = 0.12;
 const SIDES: usize = 8;
+// Each side of a trunk is its own tone of bark, as if painted a stroke at a time, between these; each log's quads stray this much more, and its corners this share of the radius.
+pub(super) const FACET_TONE: (f32, f32) = (0.7, 1.0);
+pub(super) const QUAD_STRAY: f32 = 0.06;
+const ROUGH: f32 = 0.1;
 // A card's width across, in blocks, on a broadleaf and on a pine, whose tiers are narrow.
 const CARD_SIZE: (f32, f32) = (2.0, 2.8);
 const PINE_CARD_SIZE: (f32, f32) = (2.0, 3.0);
@@ -77,6 +81,11 @@ fn ring(centre: Vec3, axis: Vec3, radius: f32) -> [Vec3; SIDES] {
     })
 }
 
+// `corners` round `centre`, each pushed in or out by its own share of `ROUGH`, the same for every chunk that draws them from `key`.
+fn roughened(corners: [Vec3; SIDES], centre: Vec3, key: IVec3) -> [Vec3; SIDES] {
+    std::array::from_fn(|k| centre + (corners[k] - centre) * (1.0 + ROUGH * (2.0 * hash01(key, 211 + k as u32) - 1.0)))
+}
+
 // A length of log: bark between two rings, and an end at each that has `caps`.
 struct Segment {
     from: [Vec3; SIDES],
@@ -86,6 +95,9 @@ struct Segment {
     // where round the bark its pattern starts, so trees differ
     phase: f32,
     caps: [bool; 2],
+    // the tree's place in the world, which picks each side's tone, and the log's, which strays it
+    tree: IVec3,
+    cell: IVec3,
 }
 
 struct Drawing<'a, L: Deref<Target = SkyLight>> {
@@ -102,6 +114,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
         mut uvs: [[f32; 2]; 4],
         outward: Vec3,
         tile: Tile,
+        tone: f32,
         lit: f32,
     ) {
         if (points[1] - points[0])
@@ -114,8 +127,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
         }
         let atlas_cell = tile.atlas_cell();
         let colors = points.map(|p| {
-            self.grass_tint
-                .weathered_at(BlockType::Log, p)
+            (self.grass_tint.weathered_at(BlockType::Log, p) * tone)
                 .extend(atlas_cell)
                 .to_array()
         });
@@ -132,6 +144,8 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
             radius,
             phase,
             caps,
+            tree,
+            cell,
         } = segment;
         let origin = self.grass_tint.origin.as_vec3();
         let [e1, e2] = across(*axis);
@@ -149,6 +163,8 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
         for k in 0..SIDES {
             let next = (k + 1) % SIDES;
             let (sin, cos) = libm::sincosf(corner_angle(k) + TAU / (2.0 * SIDES as f32));
+            let tone = between(FACET_TONE, hash01(*tree, 101 + k as u32))
+                * (1.0 + QUAD_STRAY * (2.0 * hash01(*cell, 151 + k as u32) - 1.0));
             let (u0, u1) = (
                 UNFOLDED + phase + k as f32 * side,
                 UNFOLDED + phase + (k + 1) as f32 * side,
@@ -163,6 +179,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
                 ],
                 e1 * cos + e2 * sin,
                 bark,
+                tone,
                 lit,
             );
         }
@@ -185,7 +202,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
             // the octagon as three quads from its first corner
             for [a, b, c, d] in [[0, 1, 2, 3], [0, 3, 4, 5], [0, 5, 6, 7]] {
                 let points = [corners[a], corners[b], corners[d], corners[c]];
-                self.quad(points, points.map(flat), outward, end, lit);
+                self.quad(points, points.map(flat), outward, end, 1.0, lit);
             }
         }
     }
@@ -383,7 +400,8 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
                 at,
                 normal,
                 [k as f32 / FAR_SIDES as f32 * round, blocks(at.y - min.y)],
-                colour(side),
+                // the near trunk's sides at their mean tone, so it doesn't pale where the far one takes over
+                (tint * between(FACET_TONE, 0.5)).extend(side).to_array(),
             ));
         }
     }
@@ -436,10 +454,17 @@ pub(super) fn mesh_trees<S: BlockSource>(
                 let off = trunk_offset(&look, y);
                 Vec3::new(centre.x + off.x, y, centre.z + off.y)
             };
+            let tree = (origin + look.base).round().as_ivec3();
+            // a ring is keyed by its height in the world, so the logs above and below it agree on its corners
+            let rough = |y: f32, radius: f32| {
+                let middle = at(y);
+                let key = IVec3::new(tree.x, libm::roundf((origin.y + y) * 2.0) as i32, tree.z);
+                roughened(ring(middle, Vec3::Y, radius), middle, key)
+            };
             drawing.segment(
                 &Segment {
-                    from: ring(at(centre.y - 0.5 - if grounded { sink } else { 0.0 }), Vec3::Y, foot),
-                    to: ring(at(centre.y + 0.5), Vec3::Y, radius),
+                    from: rough(centre.y - 0.5 - if grounded { sink } else { 0.0 }, foot),
+                    to: rough(centre.y + 0.5, radius),
                     axis: Vec3::Y,
                     radius,
                     phase: (((origin.x + look.base.x) * 0.618 + (origin.z + look.base.z) * 0.382) * 4.0).rem_euclid(PERIOD_WRAP),
@@ -447,6 +472,8 @@ pub(super) fn mesh_trees<S: BlockSource>(
                         grounded && !faces.block(coord - IVec3::Y).is_opaque(),
                         !faces.is_log(coord + IVec3::Y),
                     ],
+                    tree,
+                    cell: coord + grass_tint.origin,
                 },
                 lit,
             );
@@ -463,6 +490,8 @@ pub(super) fn mesh_trees<S: BlockSource>(
                         radius: thin,
                         phase: 0.0,
                         caps: [false, true],
+                        tree,
+                        cell: coord + grass_tint.origin + along.as_ivec3(),
                     },
                     lit,
                 );
@@ -492,6 +521,8 @@ pub(super) fn mesh_trees<S: BlockSource>(
                     radius,
                     phase: 0.0,
                     caps: [true, true],
+                    tree: coord + grass_tint.origin,
+                    cell: coord + grass_tint.origin,
                 },
                 lit,
             );
@@ -515,6 +546,8 @@ pub(super) fn mesh_trees<S: BlockSource>(
                     radius,
                     phase: 0.0,
                     caps: [joined.len() == 1, false],
+                    tree: faces.tree_look(coord).map_or(coord + grass_tint.origin, |look| (origin + look.base).round().as_ivec3()),
+                    cell: coord + grass_tint.origin + offset,
                 },
                 lit,
             );

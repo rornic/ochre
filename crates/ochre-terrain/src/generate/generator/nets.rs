@@ -6,16 +6,14 @@ use crate::chunk::CHUNK_SIZE;
 use crate::generate::light::SkyLight;
 use bevy::math::{IVec3, Mat3, Vec3};
 use ochre_base::block::{BlockType, Face, Tile};
+use crate::floor::Drawn;
 use std::ops::Deref;
 
 // Quads without a diagonal whose triangles both face solid to air, which the cell constraint makes impossible.
 #[cfg(test)]
 pub(super) static UNSOUND_QUADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-// What the surface wraps: logs and leaves are drawn as they were.
-pub(super) fn ground(block: BlockType) -> bool {
-    block.is_opaque() && !matches!(block, BlockType::Leaves | BlockType::Log)
-}
+pub(super) use crate::floor::sculpted as ground;
 
 fn soft(block: BlockType) -> bool {
     matches!(
@@ -168,14 +166,15 @@ pub(super) fn mesh_nets(
     grass_tint: &GrassTint,
     light: &impl Deref<Target = SkyLight>,
     cell_size: i64,
-    beside: &mut Vec<[Vec3; 3]>,
+    beside: &mut Vec<([Vec3; 3], Drawn)>,
+    drawn: &mut Vec<Drawn>,
 ) {
     if cell_size > 1 {
         let start = buffers.indices.len();
-        let past_bottom = sculpt::<LOD_REACH>(source, buffers, grass_tint, light, cell_size, beside);
+        let past_bottom = sculpt::<LOD_REACH>(source, buffers, grass_tint, light, cell_size, beside, drawn);
         hang_skirts(source, buffers, start, past_bottom);
     } else {
-        sculpt::<REACH>(source, buffers, grass_tint, light, cell_size, beside);
+        sculpt::<REACH>(source, buffers, grass_tint, light, cell_size, beside, drawn);
     }
 }
 
@@ -185,7 +184,8 @@ fn sculpt<const MARGIN: i32>(
     grass_tint: &GrassTint,
     light: &impl Deref<Target = SkyLight>,
     cell_size: i64,
-    beside: &mut Vec<[Vec3; 3]>,
+    beside: &mut Vec<([Vec3; 3], Drawn)>,
+    drawn: &mut Vec<Drawn>,
 ) -> usize {
     let k = &KNOBS;
     let lod = cell_size > 1;
@@ -234,6 +234,8 @@ fn sculpt<const MARGIN: i32>(
     }
     // blocks touching only along an edge would pinch the vertex between them, so the mesh (not collision) fills the gap
     let touching = solid.clone();
+    // a filled gap's block by the one it copies, so a vertex drawn in it names a real block
+    let mut filled_from: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let planes = [((1, 0, 0), (0, 1, 0)), ((1, 0, 0), (0, 0, 1)), ((0, 1, 0), (0, 0, 1))];
     for i in 0..n - 1 {
         for j in low.saturating_sub(1)..=high.min(n - 2) {
@@ -250,6 +252,7 @@ fn sculpt<const MARGIN: i32>(
                     for (a, b, c) in gaps {
                         solid[index(a, b, c)] = true;
                         blocks[index(a, b, c)] = block;
+                        filled_from.insert(index(a, b, c), index(higher.0, higher.1, higher.2));
                     }
                 }
             }
@@ -329,6 +332,8 @@ fn sculpt<const MARGIN: i32>(
     let mut homes: Vec<IVec3> = Vec::new();
     let mut offsets: Vec<Vec3> = Vec::new();
     let mut materials: Vec<BlockType> = Vec::new();
+    // in step with `materials`, the block each is drawn from
+    let mut drawn_from: Vec<(IVec3, BlockType)> = Vec::new();
     let mut solid_corners: Vec<u8> = Vec::new();
     // the axes a cell's crossings run along, as bits x, y, z
     let mut crossing_axes: Vec<u8> = Vec::new();
@@ -350,17 +355,19 @@ fn sculpt<const MARGIN: i32>(
                     continue;
                 }
                 // its material: the highest solid corner with air over it, else any solid one
-                let mut material = BlockType::Air;
+                let (mut material, mut from) = (BlockType::Air, base);
                 for c in (0..8).rev() {
                     let (a, b, d) = corner(c);
                     if inside[c] && material == BlockType::Air {
-                        material = blocks[index(a, b, d)];
+                        (material, from) = (blocks[index(a, b, d)], index(a, b, d));
                     }
                     if inside[c] && (c >> 1) & 1 == 0 && !inside[c | 2] {
-                        material = blocks[index(a, b, d)];
+                        (material, from) = (blocks[index(a, b, d)], index(a, b, d));
                         break;
                     }
                 }
+                let from = filled_from.get(&from).copied().unwrap_or(from);
+                drawn_from.push((local(from / (n * n), from % n, (from / n) % n), material));
                 let at = |c: usize| Vec3::new((c & 1) as f32, ((c >> 1) & 1) as f32, (c >> 2) as f32);
                 // each crossing at its edge's midpoint, and its plane facing out of the counted blocks
                 let (mut sum, mut crossings) = (Vec3::ZERO, 0.0);
@@ -748,7 +755,7 @@ fn sculpt<const MARGIN: i32>(
     // a neighbour's triangles just past the edge, whose vertices every step still reached, so they're where it draws them
     if !lod {
         let at = |v: usize| (homes[v] + local(0, 0, 0)).as_vec3() + (offsets[v] * 4096.0).round() / 4096.0;
-        beside.extend(triangles.iter().filter(|(t, owned)| !owned && t.iter().all(|&m| past[m as usize] <= 2)).map(|(t, _)| t.map(|m| at(m as usize))));
+        beside.extend(triangles.iter().filter(|(t, owned)| !owned && t.iter().all(|&m| past[m as usize] <= 2)).map(|(t, _)| (t.map(|m| at(m as usize)), t.map(|m| drawn_from[m as usize]))));
     }
     // the row past a node's bottom drawn last, so its skirts can be left to the node below, which hangs the same ones
     let mut past_bottom = usize::MAX;
@@ -761,6 +768,7 @@ fn sculpt<const MARGIN: i32>(
         if triangles_below[i] && past_bottom == usize::MAX {
             past_bottom = buffers.indices.len();
         }
+        drawn.push(t.map(|m| drawn_from[m as usize]));
         let [m0, m1, m2] = t.map(|m| materials[m as usize]);
         let main = if m1 == m2 { m1 } else { m0 };
         let other = [m0, m1, m2].into_iter().find(|&m| m != main).unwrap_or(main);

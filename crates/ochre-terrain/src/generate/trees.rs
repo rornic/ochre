@@ -352,10 +352,10 @@ impl Tree {
         TRUNK_WIDTH
     }
 
-    /// Trunk radius in blocks: a quarter of a block across on the smallest tree, a whole block on the tallest.
+    /// Trunk radius in blocks: half a block across on the smallest tree, a whole block, the voxel trunk's width, on the tallest.
     pub fn trunk_radius(&self) -> f32 {
         let size = ((self.trunk - 6) as f32 / 24.0).clamp(0.0, 1.0);
-        0.125 + 0.375 * size
+        0.25 + 0.25 * size
     }
 
     // the middle of the trunk, as an offset from `base`

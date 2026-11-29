@@ -1087,3 +1087,9 @@ Woodland on seed 1782444560, eye 45 blocks over (-4990, -1300) looking down at 2
 | after | 7.7 ms | 14.0 ms |
 
 Other passes are unchanged (shadows 5.6 and 6.2 ms, prepass 1.3 and 1.8 ms). The 1080p shots differ in 0.07% of pixels (birds and TAA), and leaves seen from under the canopy keep their holes with no speckle where the two passes' depths could disagree: both run the same sway and curve in the same order.
+
+## Water skips faded waves; the shadow band stays near (2026-11-28)
+
+The same woodland view at 3440x1440 with the sea and a river in it. The GPU lowers its clock as its load falls, so passes a change doesn't touch slow down too; runs alternated and are read raw. Switching parts of the water shader off one at a time put the water at about 4.5 ms of the 14 ms opaque pass: the swell about 1.6, ripples 1.3, the brush strokes 1.2, the glint 0.5, the cloud reflection 0.3. Both wave loops worked out every wave at every pixel, including those faded to exactly nothing by distance or shrunk under a pixel, and the domain warp under them. They now skip those, which leaves the output unchanged: `main_opaque_pass_3d` 13.8 to 14.3 ms before, 12.7 to 13.1 after.
+
+The painted shadow band's two extra lookups now fade out between 64 and 128 blocks, past which a shadow keeps its wobbled edge alone: 12.7 to 12.8 ms without, 12.5 to 12.8 with, as little of this view lies past 128 blocks. `ShadowFilteringMethod::Hardware2x2` instead of `Gaussian` takes it to 11.5 to 11.7 ms, and stills of tree shadows at 10 to 30 blocks barely differ; it isn't taken until it's judged in motion.

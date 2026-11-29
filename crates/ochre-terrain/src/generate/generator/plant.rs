@@ -134,4 +134,20 @@ mod tests {
             assert!(reach < width as f32 + 1.0, "{kind:?}: a bough on a bare trunk, {reach} blocks out");
         }
     }
+
+    #[test]
+    fn each_side_of_a_trunk_is_its_own_tone_of_bark() {
+        use super::super::trees_mesh::{FACET_TONE, QUAD_STRAY};
+        use crate::generate::region_store::RegionStore;
+        use crate::generate::trees::{Tree, TreeKind};
+        let regions = RegionStore::new(ochre_world::worldmap::test_terrain(1));
+        let tree = &Tree::new(TreeKind::Broadleaf, I64Vec3::new(8, 70, 8), 14, 5.5, 0.7, 5);
+        let bark = BlockType::Log.tile(Face::Side).atlas_cell();
+        let mesh = tree_mesh(&regions, tree, |at, block| block == BlockType::Log && at.x == tree.base.x && at.z == tree.base.z);
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("no colours") };
+        let tones: Vec<f32> = colors.iter().filter(|c| (c[3] - bark).abs() < 0.5).map(|c| c[0]).collect();
+        let (low, high) = tones.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+        assert!(high - low > 0.1, "the sides are all one tone, {low} to {high}");
+        assert!(low >= FACET_TONE.0 * (1.0 - QUAD_STRAY) - 1e-4 && high <= FACET_TONE.1 * (1.0 + QUAD_STRAY) + 1e-4, "{low} to {high}");
+    }
 }

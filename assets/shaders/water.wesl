@@ -180,17 +180,27 @@ struct Swell {
 
 fn swell(xz: vec2<f32>, time: f32, distance: f32, size: f32, deep: f32) -> Swell {
     var out = Swell(0.0, vec2<f32>(0.0), 0.0);
-    let at = warped(xz, time);
+    // the longest wave fades out last, so past its reach every wave is only its lost roughness and nothing is laid
+    let any_shown = distance < SWELL_FADE.y * SWELL_LENGTHS[0];
+    var at = xz;
+    if any_shown {
+        at = warped(xz, time);
+    }
     let wind_angle = atan2(WIND.y, WIND.x);
     for (var i = 0; i < SWELLS; i++) {
+        let k = 6.2831853 / SWELL_LENGTHS[i];
+        let fade = 1.0 - smoothstep(SWELL_FADE.x * SWELL_LENGTHS[i], SWELL_FADE.y * SWELL_LENGTHS[i], distance);
+        let height = SWELL_HEIGHTS[i] * size * (1.0 + (DEEP_SWELL - 1.0) * DEEP_SWELL_SHARES[i] * deep);
+        // a wave faded out adds nothing to the height or slope, so its shape isn't worked out
+        if fade <= 0.0 {
+            out.lost += 0.5 * height * height * k * k;
+            continue;
+        }
         let angle = wind_angle + SWELL_ANGLES[i];
         let direction = vec2<f32>(cos(angle), sin(angle));
-        let k = 6.2831853 / SWELL_LENGTHS[i];
         let speed = sqrt(9.8 / k) * SWELL_PACE;
         let drift = phase_drift(xz, i, SWELL_LENGTHS[i]);
         let shape = swell_shape(k * (dot(direction, at) - speed * time) + drift);
-        let fade = 1.0 - smoothstep(SWELL_FADE.x * SWELL_LENGTHS[i], SWELL_FADE.y * SWELL_LENGTHS[i], distance);
-        let height = SWELL_HEIGHTS[i] * size * (1.0 + (DEEP_SWELL - 1.0) * DEEP_SWELL_SHARES[i] * deep);
         out.height += height * shape.x * fade;
         let steepness = height * k * shape.y;
         out.slope += direction * steepness * fade;
@@ -294,18 +304,26 @@ fn ripples(xz: vec2<f32>, time: f32, footprint: f32) -> vec3<f32> {
     var slope = vec2<f32>(0.0);
     var lost = 0.0;
     let gusty = gust(xz, time);
-    let at = warped(xz, time);
+    // the longest ripple is the last to shrink under a pixel, so once it has none are laid and the warp isn't needed
+    var at = xz;
+    if RIPPLE_LENGTHS[0] / footprint > RIPPLE_MIN_PIXELS * 0.5 {
+        at = warped(xz, time);
+    }
     for (var i = 0; i < RIPPLES; i++) {
+        let shown = 1.0 - smoothstep(RIPPLE_MIN_PIXELS * 0.5, RIPPLE_MIN_PIXELS, RIPPLE_LENGTHS[i] / footprint);
+        let fine = 1.0 - shown;
+        let steepness = RIPPLE_STEEPNESS[i] * gusty;
+        lost += 0.5 * steepness * steepness * shown;
+        // under a pixel a ripple is only roughness, so its phase isn't worked out
+        if fine <= 0.0 {
+            continue;
+        }
         let k = 6.2831853 / RIPPLE_LENGTHS[i];
         // deep water waves travel at sqrt(g / k), here in blocks a second with a game's gravity
         let speed = sqrt(9.8 / k);
         let direction = RIPPLE_DIRECTIONS[i];
         let phase = k * (dot(direction, at) - speed * time) + phase_drift(xz, i + SWELLS, RIPPLE_LENGTHS[i]);
-        let shown = 1.0 - smoothstep(RIPPLE_MIN_PIXELS * 0.5, RIPPLE_MIN_PIXELS, RIPPLE_LENGTHS[i] / footprint);
-        let fine = 1.0 - shown;
-        let steepness = RIPPLE_STEEPNESS[i] * gusty;
         slope += direction * steepness * cos(phase) * fine;
-        lost += 0.5 * steepness * steepness * shown;
     }
     return vec3<f32>(slope, lost);
 }

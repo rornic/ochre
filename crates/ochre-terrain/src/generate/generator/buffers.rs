@@ -299,6 +299,8 @@ pub struct ChunkMeshes {
     pub spray: Option<Mesh>,
     /// Sculpted ground's triangles in mesh units, for what stands on it, see `crate::floor`.
     pub floor: Vec<[Vec3; 3]>,
+    /// In step with `floor`, the blocks its corners are drawn from, see `crate::floor::Drawn`.
+    pub floor_drawn: Vec<crate::floor::Drawn>,
 }
 
 impl ChunkMeshes {

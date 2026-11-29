@@ -126,7 +126,7 @@ pub(crate) fn load_groups(
         let Some(mut merged) = futures::check_ready(&mut build.task) else {
             continue;
         };
-        let floor = crate::floor::Floor::new(std::mem::take(&mut merged.floor));
+        let floor = crate::floor::Floor::with_drawn(std::mem::take(&mut merged.floor), std::mem::take(&mut merged.floor_drawn));
         if !floor.is_empty() {
             commands.entity(entity).insert(floor);
         }
@@ -287,9 +287,10 @@ pub(crate) fn merge_chunk_meshes(parts: Vec<(Vec3, ChunkMeshes)>) -> ChunkMeshes
     let mut cutout = Vec::new();
     let mut water = Vec::new();
     let mut spray = Vec::new();
-    let mut floor = Vec::new();
+    let (mut floor, mut floor_drawn) = (Vec::new(), Vec::new());
     for (offset, meshes) in parts {
         floor.extend(meshes.floor.iter().map(|t| t.map(|p| p + offset)));
+        floor_drawn.extend(meshes.floor_drawn.iter().map(|t| t.map(|(block, m)| (block + offset.as_ivec3(), m))));
         spray.extend(meshes.spray.map(|mesh| (offset, mesh)));
         opaque.push((offset, meshes.opaque));
         cutout.extend(meshes.cutout.map(|mesh| (offset, mesh)));
@@ -307,6 +308,7 @@ pub(crate) fn merge_chunk_meshes(parts: Vec<(Vec3, ChunkMeshes)>) -> ChunkMeshes
         cutout: merge_meshes(cutout),
         spray: merge_meshes(spray),
         floor,
+        floor_drawn,
     }
 }
 

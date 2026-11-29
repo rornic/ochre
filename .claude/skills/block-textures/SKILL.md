@@ -73,6 +73,10 @@ What reads well in play: a block is 32px of a layer at repeat 16 (64px at the de
 
 To redraw one plant and leave the other layers as committed: `python foliage.py --only SteppeFlower --paint-file ../../../assets/textures/materials/grass_top.png` (the painting only varies the strokes' tone, so the committed grass layer will do where `out/sdxl` has none).
 
+## Bark
+
+`log_bark` isn't SDXL either: `python bark.py` paints it to `out/512/LogBark.png`, then `python materials.py LogBark` installs it. It is a Voronoi net of long ridges on a torus, so it tiles both ways, with furrows thinned where they run across the trunk so the ridges taper into each other rather than stacking like brickwork. `--style` writes the variants to `out/bark_<style>.png` to compare: `faint` (shallower furrows, near plain brown up close), `fine` (twice the ridges, as a half-size tile would give), `pine` (broad plates between cracks) and `wash` (long tonal strokes, barely furrowed). Judge them on a trunk at two blocks, where a side shows about 13px of the layer: a furrow narrower than that, or near black, reads as a scratch. Its mean is a little over a log's lightest bark, since a trunk's sides multiply it by 0.7 to 1 (`docs/materials.md`). A game's own props that draw the bark need repainting after it changes.
+
 ## Steppe ground
 
 `steppe_top` is the one painted layer SDXL doesn't make: `python steppe_ground.py` draws it from `dirt.png` and `grass_top.png` (earthy mottling, grit, a trace of the grass layer's leaves, sparse rust and pale pebbles worked out against the steppe's golden tint), grey at GrassTop's linear mean so the grass tint colours it, and writes `assets/textures/materials/steppe_top.png`. It is the last entry of `MATERIAL_FILES`, after the foliage, and its tile's atlas cell is a placeholder copy of GrassTop's. `pack.py` leaves its `block_mean` row alone: it is the layer's own mean, which the script prints, and a test checks it.

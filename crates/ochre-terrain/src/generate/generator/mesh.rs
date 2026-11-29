@@ -153,16 +153,18 @@ pub(super) fn mesh_blocks(
     // the ground first, as the water's shore is cut along it
     let mut floor = Floor::default();
     let from = opaque.indices.len();
-    let mut beside = Vec::new();
-    super::nets::mesh_nets(source, &mut opaque, grass_tint, light, cell_size, &mut beside);
+    let (mut beside, mut drawn) = (Vec::new(), Vec::new());
+    super::nets::mesh_nets(source, &mut opaque, grass_tint, light, cell_size, &mut beside, &mut drawn);
     // only full-detail ground carries plants, the player and a cut shore, which stand on its neighbours' edges too
     if cell_size == 1 {
         let mut triangles: Vec<[Vec3; 3]> = (from..opaque.indices.len())
             .step_by(3)
             .map(|i| std::array::from_fn(|k| Vec3::from(opaque.vertices[opaque.indices[i + k] as usize].position)))
             .collect();
-        triangles.extend(beside);
-        floor = Floor::new(triangles);
+        let (past, past_drawn): (Vec<_>, Vec<_>) = beside.into_iter().unzip();
+        triangles.extend(past);
+        drawn.extend(past_drawn);
+        floor = Floor::with_drawn(triangles, drawn);
     }
 
     for &(block_coord, block) in &non_air {
@@ -415,8 +417,10 @@ pub(super) fn mesh_blocks(
         }
     }
 
+    let (floor, floor_drawn) = floor.into_parts();
     ChunkMeshes {
-        floor: floor.into_triangles(),
+        floor,
+        floor_drawn,
         opaque: opaque.build_mesh(),
         cutout: None,
         water: (!water.vertices.is_empty()).then(|| water.build_mesh()),
