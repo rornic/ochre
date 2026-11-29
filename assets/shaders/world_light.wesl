@@ -7,7 +7,7 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_view,
 };
 import super::lighting::{direct_moon, open_sky, sun_radiance};
-import super::painterly::{FAR_VISIBILITY, Painterly, painterly_light};
+import super::painterly::{FAR_VISIBILITY, Painterly, painterly_relief_light};
 import super::sky::SUN_LIGHT;
 import super::cloud_shadow::cloud_shadow;
 import super::curvature::uncurved;
@@ -87,6 +87,11 @@ fn sun_shadow(world_position: vec4<f32>, normal: vec3<f32>, frag_coord: vec2<f32
 
 // The light on a face, shadowed by land and clouds, plus unshadowed moonlight kept out of caves by sky light.
 fn painterly_world_light(world_position: vec4<f32>, normal: vec3<f32>, shaded: vec3<f32>, sky: f32, frag_coord: vec2<f32>, leaf: bool) -> Painterly {
+    return painterly_world_relief_light(world_position, normal, shaded, sky, frag_coord, leaf, 0.0);
+}
+
+// As `painterly_world_light`, for a face of the land `relief` of the way to a cliff's (`painterly_relief_light`).
+fn painterly_world_relief_light(world_position: vec4<f32>, normal: vec3<f32>, shaded: vec3<f32>, sky: f32, frag_coord: vec2<f32>, leaf: bool, relief: f32) -> Painterly {
     let gate = smoothstep(0.0, SUN_SKY_GATE, sky);
     var to_sun = vec3<f32>(0.0, 1.0, 0.0);
     var sun = vec3<f32>(0.0);
@@ -98,5 +103,5 @@ fn painterly_world_light(world_position: vec4<f32>, normal: vec3<f32>, shaded: v
             visibility = sun_shadow(world_position, normal, frag_coord) * cloud_shadow(uncurved(world_position.xyz));
         }
     }
-    return painterly_light(shaded, to_sun, sun, visibility, sky_ambient(sky, shaded), direct_moon(shaded) * gate, leaf);
+    return painterly_relief_light(shaded, to_sun, sun, visibility, sky_ambient(sky, shaded), direct_moon(shaded) * gate, leaf, relief);
 }

@@ -12,7 +12,7 @@ import super::hash::value_noise;
 import super::foliage::{is_flora, is_leaf, leaf_holes_filled, swayed};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
-import super::world_light::painterly_world_light;
+import super::world_light::painterly_world_relief_light;
 import super::sky::SUN_LIGHT;
 import super::lod_patch::patch_tint;
 import super::point_lights::point_light_glow;
@@ -74,6 +74,9 @@ const ROCK_COOL: vec3<f32> = vec3<f32>(0.93, 0.99, 1.06);
 fn is_grass(layer: i32) -> bool {
     return layer == i32(constants::GRASS_LAYER) || layer == i32(constants::STEPPE_LAYER);
 }
+
+// Faces of the land whose normals are this far from up, as a cosine, go from flat ground's light to a cliff's.
+const RELIEF_STEEP: vec2<f32> = vec2<f32>(0.55, 0.85);
 
 fn is_neutral_rock(layer: i32) -> bool {
     return layer == 6 || layer == 8 || layer == 9 || layer == 17 || layer == 20 || layer == 21;
@@ -339,7 +342,9 @@ fn fragment(
 }
     let shaded = lit_normal(smooth_normal, world_position);
     let glow = point_light_glow(world_position, normal, in.position.xy);
-    let lighting = painterly_world_light(in.world_position, normal, shaded, sky, in.position.xy, is_leaf(in.color.a));
+    // the land's steep faces, not its leaves and flora, part as a cliff's facets do (`painterly_relief_light`)
+    let relief = select(1.0 - smoothstep(RELIEF_STEEP.x, RELIEF_STEEP.y, shaded.y), 0.0, is_flora(in.color.a));
+    let lighting = painterly_world_relief_light(in.world_position, normal, shaded, sky, in.position.xy, is_leaf(in.color.a), relief);
     color = vec4<f32>(painterly_saturation(color.rgb * (lighting.light + glow), lighting.lit), color.a);
     if icy {
         var to_sun = vec3<f32>(0.0, 1.0, 0.0);

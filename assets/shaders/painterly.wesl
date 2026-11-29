@@ -2,6 +2,10 @@
 
 // How far past 90 degrees from the sun a face still gets light, as a share of its range.
 const WRAP: f32 = 0.35;
+// Ground's steep faces (`relief` 1) take less wrap, a lower floor and a cooler shade, so a cliff's facets part.
+const ROCK_WRAP: f32 = -0.15;
+const ROCK_FLOOR: f32 = 0.6;
+const ROCK_COOL: vec3<f32> = vec3<f32>(0.87, 0.96, 1.15);
 // The shadow's visibility, 0..1, is remapped over this range so shadow edges read as soft shapes.
 const SHADOW_FROM: f32 = 0.1;
 const SHADOW_TO: f32 = 0.9;
@@ -34,15 +38,23 @@ struct Painterly {
 // The light on a face turned to `normal`, from `sun` (its colour at normal incidence, gated by sky light) at `to_sun`
 // and shadowed to `visibility`, the sky's `ambient`, and the `moon`, which isn't shadowed or wrapped.
 fn painterly_light(normal: vec3<f32>, to_sun: vec3<f32>, sun: vec3<f32>, visibility: f32, ambient: vec3<f32>, moon: vec3<f32>, leaf: bool) -> Painterly {
+    return painterly_relief_light(normal, to_sun, sun, visibility, ambient, moon, leaf, 0.0);
+}
+
+// As `painterly_light`, for a face `relief` (0..1) of the way to a cliff's, see `ROCK_WRAP`.
+fn painterly_relief_light(normal: vec3<f32>, to_sun: vec3<f32>, sun: vec3<f32>, visibility: f32, ambient: vec3<f32>, moon: vec3<f32>, leaf: bool, relief: f32) -> Painterly {
     let along = dot(normal, to_sun);
-    let wrap = smoothstep(0.0, 1.0, clamp((along + WRAP) / (1.0 + WRAP), 0.0, 1.0));
+    let rock = select(relief, 0.0, leaf);
+    let reach = mix(WRAP, ROCK_WRAP, rock);
+    let wrap = smoothstep(0.0, 1.0, clamp((along + reach) / (1.0 + reach), 0.0, 1.0));
     let shadow = smoothstep(SHADOW_FROM, SHADOW_TO, visibility);
     let lit = wrap * mix(1.0, shadow, smoothstep(SHADOW_TRUST_FROM, SHADOW_TRUST_TO, along));
     let full = sun + ambient;
     let low_sun = smoothstep(-0.1, 0.0, to_sun.y) * (1.0 - smoothstep(0.0, 0.5, to_sun.y));
-    let floor = min(select(SHADOW_FLOOR, LEAF_SHADOW_FLOOR, leaf) * (1.0 + LOW_SUN_FLOOR * low_sun), MAX_SHADOW_FLOOR);
-    // shade is the full light dimmed, its colour kept: any other colour turns a surface's hue, not just darkens it
-    let fill = full / max(luma(full), 1e-4) * max(luma(ambient), floor * luma(full));
+    let floor = min(select(SHADOW_FLOOR, LEAF_SHADOW_FLOOR, leaf) * mix(1.0, ROCK_FLOOR, rock) * (1.0 + LOW_SUN_FLOOR * low_sun), MAX_SHADOW_FLOOR);
+    // shade is the full light dimmed, its colour kept, but for rock's, cooled a little at the same luma
+    let cool = mix(vec3<f32>(1.0), ROCK_COOL, rock);
+    let fill = full * cool / max(luma(full * cool), 1e-4) * max(luma(ambient), floor * luma(full));
     return Painterly(mix(fill, full, lit) + moon, lit);
 }
 
