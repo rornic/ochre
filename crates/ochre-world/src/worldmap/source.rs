@@ -1213,6 +1213,32 @@ impl TerrainSource for WorldTerrain {
         self.map.config.bounds
     }
 
+    // the four map cells round the point, each its way downstream, blended by nearness, so the way turns smoothly between cells
+    fn river_flow(&self, x: f64, z: f64) -> [f32; 2] {
+        if self.water(x, z).kind != WaterKind::River {
+            return [0.0, 0.0];
+        }
+        let map = &self.map;
+        let (u, v) = map.to_cell(x, z);
+        let (u0, v0) = (u.floor(), v.floor());
+        let (fu, fv) = ((u - u0) as f32, (v - v0) as f32);
+        let max = map.dim() as i64 - 1;
+        let way = |cx: i64, cz: i64| {
+            let i = map.index(cx.clamp(0, max) as usize, cz.clamp(0, max) as usize);
+            match map.down[i] {
+                super::NO_FLOW => [0.0, 0.0],
+                d => {
+                    let (dx, dz) = super::NEIGHBOURS[d as usize];
+                    let len = ((dx * dx + dz * dz) as f32).sqrt();
+                    [dx as f32 / len, dz as f32 / len]
+                }
+            }
+        };
+        let (cx, cz) = (u0 as i64, v0 as i64);
+        let corners = [(way(cx, cz), (1.0 - fu) * (1.0 - fv)), (way(cx + 1, cz), fu * (1.0 - fv)), (way(cx, cz + 1), (1.0 - fu) * fv), (way(cx + 1, cz + 1), fu * fv)];
+        corners.iter().fold([0.0, 0.0], |[ax, az], ([dx, dz], w)| [ax + dx * w, az + dz * w])
+    }
+
     fn seed(&self) -> u32 {
         self.map.seed
     }
@@ -2237,5 +2263,40 @@ mod river_bank_tests {
             }
         }
         assert!(banks > 20, "only {banks} river banks round the bend");
+    }
+}
+
+#[cfg(test)]
+mod river_flow_tests {
+    use super::super::test_terrain;
+    use ochre_base::terrain_source::{TerrainSource, WaterKind};
+
+    #[test]
+    fn a_river_flows_one_way_downstream_and_nothing_else_flows() {
+        let terrain = test_terrain(1);
+        let (mut rivers, mut uphill) = (0, 0);
+        for x in (-6000..6000).step_by(37) {
+            for z in (-6000..6000).step_by(41) {
+                let (x, z) = (x as f64, z as f64);
+                let [dx, dz] = terrain.river_flow(x, z);
+                let length = (dx * dx + dz * dz).sqrt();
+                if terrain.water(x, z).kind != WaterKind::River {
+                    assert_eq!(length, 0.0, "flow off a river at {x},{z}");
+                    continue;
+                }
+                assert!(length <= 1.0 + 1e-5);
+                if length < 0.5 {
+                    continue;
+                }
+                rivers += 1;
+                // a few blocks downstream the surface is no higher, give or take a block where it steps
+                let ahead = terrain.water(x + dx as f64 * 8.0 / length as f64, z + dz as f64 * 8.0 / length as f64);
+                if ahead.kind == WaterKind::River && ahead.surface > terrain.water(x, z).surface + 0.5 {
+                    uphill += 1;
+                }
+            }
+        }
+        assert!(rivers > 20, "only {rivers} river samples");
+        assert!(uphill * 10 < rivers, "{uphill} of {rivers} flowed uphill");
     }
 }

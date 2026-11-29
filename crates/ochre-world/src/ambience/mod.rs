@@ -28,7 +28,7 @@ use bevy::{
 use crate::atmosphere::{EasedFeel, Feel};
 use crate::sky::{sun_direction, DaylightShare, TimeOfDay};
 pub(crate) use ochre_base::math::smoothstep;
-use ochre_base::{block::BlockType, WATER_LEVEL};
+use ochre_base::WATER_LEVEL;
 use ochre_terrain::world::World;
 pub(crate) use wind::SAMPLE_RATE;
 pub use wind::{wind_strength, Wind, WindDials};
@@ -222,7 +222,7 @@ fn sense_surroundings(
     *around = Surroundings {
         altitude: eye.y - ground,
         speed,
-        underwater: world.get_block_at(eye.floor().as_i64vec3()) == BlockType::Water,
+        underwater: world.under_water(eye),
         water: water / total,
         trees: trees / total,
         trees_overhead: overhead / overhead_total,

@@ -101,6 +101,20 @@ pub trait MovementEnvironment {
     fn walkable(&self, _at: Vec3) -> f32 {
         GROUND_FACING
     }
+    /// The way and speed, in blocks a second across, that water at `at` carries a body: a river's current; none by default.
+    fn current(&self, _at: Vec3) -> Vec2 {
+        Vec2::ZERO
+    }
+}
+
+/// The surface of the water a body at `feet` is in, as drawn (`WATER_SURFACE` into its top block), if the water reaches its feet.
+fn water_surface(env: &impl MovementEnvironment, feet: Vec3) -> Option<f32> {
+    let base = feet.round().as_i64vec3();
+    if env.block(base) != BlockType::Water {
+        return None;
+    }
+    let top = (1..=SURFACE_SEARCH).take_while(|up| env.block(base + I64Vec3::Y * up) == BlockType::Water).last().unwrap_or(0);
+    Some((base.y + top) as f32 + ochre_terrain::generate::generator::WATER_SURFACE)
 }
 
 /// The world's blocks and the sculpted ground of the chunk groups round the body.
@@ -155,7 +169,24 @@ impl MovementEnvironment for WorldEnvironment<'_> {
             .filter_map(|&(at, floor)| floor.surface_facing(p - at, below, above, up).map(|(y, _)| y + at.y))
             .max_by(f32::total_cmp)
     }
+
+    // a river runs the way the world map drains it, faster where its surface falls
+    fn current(&self, at: Vec3) -> Vec2 {
+        let terrain = self.world.region_store.terrain();
+        let (x, z) = (at.x as f64, at.z as f64);
+        let way = Vec2::from(terrain.river_flow(x, z));
+        if way == Vec2::ZERO {
+            return Vec2::ZERO;
+        }
+        let ahead = way.normalize() * CURRENT_SPAN;
+        let fall = (terrain.water(x - ahead.x as f64, z - ahead.y as f64).surface - terrain.water(x + ahead.x as f64, z + ahead.y as f64).surface).max(0.0) / (2.0 * CURRENT_SPAN);
+        way * (CURRENT_SPEED.0 + fall * CURRENT_SPEED.1).min(CURRENT_SPEED.2)
+    }
 }
+
+// How far up and down a river its surface is read for its fall, and its current: a steady drift where it runs level, faster the steeper it falls, at most the last, in blocks a second. Needs feel check.
+const CURRENT_SPAN: f32 = 3.0;
+const CURRENT_SPEED: (f32, f32, f32) = (1.0, 40.0, 2.5);
 
 // Blocks a second, and how much faster while Shift is held.
 const MOVE_SPEED: f32 = 20.0;
@@ -173,11 +204,20 @@ const GRAVITY: f32 = 32.0;
 const TERMINAL_SPEED: f32 = 60.0;
 // Enough to clear one block, not two.
 pub(crate) const JUMP_SPEED: f32 = 9.0;
-// In water: slower across, sinking slowly, Space swimming up.
-const SWIM_MULTIPLIER: f32 = 0.6;
+// In water: slower across, floating with the head out, Space swimming up and Ctrl diving.
+const SWIM_MULTIPLIER: f32 = 0.8;
 const WATER_GRAVITY: f32 = 8.0;
-const SINK_SPEED: f32 = 2.0;
-const SWIM_UP_SPEED: f32 = 4.0;
+const SWIM_UP_SPEED: f32 = 3.0;
+const DIVE_SPEED: f32 = 2.5;
+// A floating body's feet this far under the surface, the eyes a little over it, and how far Space lifts it higher; it eases there at this rate (an undamped bob would jitter at the waterline), no faster than the speeds.
+const FLOAT_DEPTH: f32 = 1.25;
+const SWIM_LIFT: f32 = 0.35;
+const FLOAT_RATE: f32 = 4.0;
+const FLOAT_RISE: f32 = 3.0;
+// Out of the water onto a bank as high as this over the surface, from floating: a jump from water starts this fast.
+const CLIMB_OUT_SPEED: f32 = 12.0;
+// How far up a column the water's surface is looked for.
+const SURFACE_SEARCH: i64 = 4;
 // How fast, a share a second, the player's speed across turns toward what's wanted in the air.
 const AIR_CONTROL: f32 = 3.0;
 // How far up the body the water must reach for the player to be swimming.
@@ -240,12 +280,11 @@ fn walk(
     dt: f32,
 ) -> StepEvents {
     let mut events = StepEvents::default();
-    // swimming until the chest is out, so the head bobs well clear of the water
-    let chest = *position + Vec3::Y * SWIM_CHEST;
-    let swimming = env.block(chest.round().as_i64vec3()) == BlockType::Water;
-    // just over the feet, so wading through a shallow river slows the player as swimming does
-    let feet = *position + Vec3::Y * 0.1;
-    let wading = env.block(feet.round().as_i64vec3()) == BlockType::Water;
+    // swimming while the water is over the chest, wading while it is round the feet
+    let surface = water_surface(env, *position + Vec3::Y * 0.1);
+    let depth = surface.map_or(0.0, |s| s - position.y);
+    let swimming = depth > SWIM_CHEST;
+    let wading = surface.is_some() && !swimming;
     let jumping = input.jump;
 
     let mut speed = WALK_SPEED * input.pace;
@@ -264,16 +303,22 @@ fn walk(
     } else {
         (AIR_CONTROL * dt).min(1.0)
     };
+    // water carries the body with it, half as hard wading
+    let carried = if swimming { env.current(*position) } else if wading { env.current(*position) * 0.5 } else { Vec2::ZERO };
+    let wanted = wanted + Vec3::new(carried.x, 0.0, carried.y);
     state.velocity.x += (wanted.x - state.velocity.x) * grip;
     state.velocity.z += (wanted.z - state.velocity.z) * grip;
 
-    if swimming {
+    if let (true, Some(surface)) = (swimming, surface) {
         state.velocity.y = if jumping && state.against_wall {
-            JUMP_SPEED
-        } else if jumping {
-            SWIM_UP_SPEED
+            CLIMB_OUT_SPEED
+        } else if input.lift < 0.0 {
+            -DIVE_SPEED
         } else {
-            (state.velocity.y - WATER_GRAVITY * dt).max(-SINK_SPEED)
+            // eased to its float, critically damped, so it settles without bobbing through the waterline
+            let float = surface - FLOAT_DEPTH + if jumping { SWIM_LIFT } else { 0.0 };
+            let pull = FLOAT_RATE * FLOAT_RATE * (float - position.y) - 2.0 * FLOAT_RATE * state.velocity.y;
+            (state.velocity.y + pull * dt).clamp(-DIVE_SPEED, if jumping { SWIM_UP_SPEED } else { FLOAT_RISE })
         };
     } else {
         if jumping && state.grounded {
@@ -402,6 +447,90 @@ mod tests {
         for _ in 0..120 {
             step(world, state, at, &MovementInput::default());
         }
+    }
+
+    // One chunk of water 7 deep over rock (its surface drawn at 8.4), with a bank of rock to y = 9.5 from x = 12.
+    fn pool_world() -> World {
+        let mut world = World::with_terrain(1, 16, ochre_world::worldmap::test_terrain(1));
+        let mut data = ChunkData::default();
+        for (x, y, z) in (0..CHUNK_SIZE).flat_map(|x| (0..CHUNK_SIZE).flat_map(move |y| (0..CHUNK_SIZE).map(move |z| (x, y, z)))) {
+            let block = if y < 2 || (x >= 12 && y <= 9) { BlockType::Rock } else if y <= 8 { BlockType::Water } else { BlockType::Air };
+            data.set_block_at(U16Vec3::new(x, y, z), block);
+        }
+        world.insert_chunk(ChunkCoordinate(I64Vec3::ZERO), data);
+        world
+    }
+
+    #[test]
+    fn a_swimmer_floats_head_out_and_settles_without_bobbing_through_the_surface() {
+        let world = pool_world();
+        let (mut state, mut at) = (CharacterState::new(Movement::Walk), Vec3::new(6.0, 4.0, 8.0));
+        let heights: Vec<f32> = (0..300).map(|_| {
+            step(&world, &mut state, &mut at, &MovementInput::default());
+            at.y
+        }).collect();
+        let float = 8.4 - FLOAT_DEPTH;
+        assert!((at.y - float).abs() < 0.02, "floats with its feet at {}, not {float}", at.y);
+        // rising from under, it never overshoots its float by more than a hair, and then holds still
+        assert!(heights.iter().all(|y| *y < float + 0.05), "it bobbed up to {}", heights.iter().fold(0.0f32, |a, b| a.max(*b)));
+        let last = &heights[240..];
+        assert!(last.iter().fold(0.0f32, |a, b| a.max((b - float).abs())) < 0.01);
+    }
+
+    #[test]
+    fn ctrl_dives_and_letting_go_floats_back_up() {
+        let world = pool_world();
+        let (mut state, mut at) = (CharacterState::new(Movement::Walk), Vec3::new(6.0, 7.15, 8.0));
+        let dive = MovementInput { lift: -1.0, ..default() };
+        for _ in 0..60 {
+            step(&world, &mut state, &mut at, &dive);
+        }
+        assert!(at.y < 7.15 - 1.5, "dived only to {}", at.y);
+        settle(&world, &mut state, &mut at);
+        settle(&world, &mut state, &mut at);
+        assert!((at.y - (8.4 - FLOAT_DEPTH)).abs() < 0.05, "came back up to {}", at.y);
+    }
+
+    #[test]
+    fn swimming_into_a_bank_with_space_held_climbs_out_onto_it() {
+        let world = pool_world();
+        let (mut state, mut at) = (CharacterState::new(Movement::Walk), Vec3::new(9.0, 7.15, 8.0));
+        let out = MovementInput { across: Vec2::new(0.0, -1.0), jump: true, yaw: -std::f32::consts::FRAC_PI_2, ..default() };
+        let climbed = (0..240).position(|_| {
+            step(&world, &mut state, &mut at, &out);
+            at.x > 12.3 && state.grounded
+        });
+        settle(&world, &mut state, &mut at);
+        assert!(climbed.is_some_and(|t| t < 120) && (at.y - 9.5).abs() < 0.1, "ended at {at} after {climbed:?} steps, not up on the bank");
+    }
+
+    #[test]
+    fn a_current_carries_a_swimmer_with_it() {
+        struct Flowing<'a>(WorldEnvironment<'a>);
+        impl MovementEnvironment for Flowing<'_> {
+            fn block(&self, at: I64Vec3) -> BlockType {
+                self.0.block(at)
+            }
+            fn generated(&self, at: I64Vec3) -> bool {
+                self.0.generated(at)
+            }
+            fn triangles(&self, min: Vec3, max: Vec3) -> Vec<[Vec3; 3]> {
+                self.0.triangles(min, max)
+            }
+            fn ground(&self, at: Vec3, below: f32, above: f32, up: f32) -> Option<f32> {
+                self.0.ground(at, below, above, up)
+            }
+            fn current(&self, _at: Vec3) -> Vec2 {
+                Vec2::new(0.0, 1.5)
+            }
+        }
+        let world = pool_world();
+        let (mut state, mut at) = (CharacterState::new(Movement::Walk), Vec3::new(6.0, 7.15, 2.0));
+        let env = Flowing(WorldEnvironment::new(&world, []));
+        for _ in 0..60 {
+            step_character(&mut state, &mut at, &MovementInput::default(), &env, DT);
+        }
+        assert!((at.z - 3.5).abs() < 0.1 && (at.x - 6.0).abs() < 0.01, "drifted to {at}");
     }
 
     #[test]

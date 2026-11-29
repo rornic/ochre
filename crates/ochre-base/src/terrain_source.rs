@@ -122,6 +122,11 @@ pub trait TerrainSource: Send + Sync {
     }
 
     /// How close the column at (x, z) is to a river, lake or pond, 0..1: 1 on the water, 0 beyond about 100 blocks.
+    /// Which way a river at (x, z) runs downstream, as an x, z direction of length up to 1 (shorter where the cells round it disagree), zero where none runs.
+    fn river_flow(&self, _x: f64, _z: f64) -> [f32; 2] {
+        [0.0, 0.0]
+    }
+
     fn water_closeness(&self, _x: f64, _z: f64) -> f32 {
         0.0
     }
@@ -217,6 +222,10 @@ impl<T: TerrainSource + ?Sized> TerrainSource for std::sync::Arc<T> {
 
     fn water_closeness(&self, x: f64, z: f64) -> f32 {
         (**self).water_closeness(x, z)
+    }
+
+    fn river_flow(&self, x: f64, z: f64) -> [f32; 2] {
+        (**self).river_flow(x, z)
     }
 
     fn tint_climate(&self, x: f64, z: f64) -> Climate {
