@@ -93,7 +93,7 @@ The shore is the smooth ground's contour at the level: no cell's side ever shows
 stands past a rim's crest on ground falling away beyond it. The same holds for the sea.
 
 `contain` then holds the ground to the side of the water its smooth ground is on: under the level
-where the smooth ground is, by as much as it is up to `HOLD`, and over it by as much where it's over.
+where the smooth ground is, by as much as it is up to `HOLD`, and over it by as much where it's over, up to `HOLD_OVER` (a block): held 1.5 over a lake's whole-block level, a flat bank rounded to two blocks over the water, too high to climb out onto, and the commonest stuck lake edge (lake edges a body can climb out of 82, 87 and 82% to 89, 90 and 86% on seeds 1, 42, 1337; what is left is steep basin sides).
 The detail laid on the ground can't poke an island through the water or dig a dry pit under its
 level beside it. The hold on the dry side is looked up beyond the water (`still_by`) and fades by
 `near`, so it does not stop at a cell edge. A lake's hold is measured in blocks,
@@ -127,7 +127,7 @@ Consecutive profiles share their endpoint level: a lower downstream start brings
 endpoint down to it, carrying the drop in the last profile interval instead of jumping between
 different heights at the same point.
 
-`channel` cuts the bed and eases the bank into the surrounding terrain over its width.
+`channel` cuts the bed and eases the bank into the surrounding terrain over its width. Where the land stands far over the water the bank is cut back 2 blocks across for each block it rises (`CUT_RUN`, at most `CUT_MAX`, 40), flat at the water and where it meets the land, so a body can climb out and its steepest, 37 degrees, stays under where the cliff pass starts (at 1.5 blocks across, 45 degrees, its middle bared to rock). Each stretch knows its grade (`RiverHit::grade`), and the cut is no wider than `SEAM` (1.5) over it: a point is cut to its nearest stretch's level, which steps where the nearest stretch changes, by about the grade times the width, so a wide cut beside falls left 9 to 14 block steps in the dry ground across the bank. A torrent keeps its narrow bank. A gorge keeps its wall, but in patches about 24 blocks apart (`WAY_OUT`) its wall gives way to the same slope, so there's a way out along it. Before (seeds 1, 42, 1337), 74, 65 and 70% of river edges could be climbed out of, a bank no more than a block over the top water block and rising no more than a block a block for 3 blocks; after, 95, 86 and 86%, and 99, 98 and 98% have a way out within 10 blocks (94, 91 and 93% before). What is left is mountain torrents (`water_audit <seed> --banks`).
 At full block detail, a dry column near a river then checks its four actual neighbours. If a
 neighbour contains water, the dry column is raised to the block containing that water's
 surface. The same containment check handles bends, springs and adjacent still water without
@@ -180,6 +180,7 @@ rapid climbing more than a block a column is a ramp, not stairs. Bigger drops ar
   reporting height gaps and edges where the rounded dry ground lies below the water block.
   This samples the existing windows rather than every river column. Walls left on rivers are
   mostly waterfalls.
+- `water_audit <seed> --banks` walks every river and lake edge round its windows 3 blocks out, at block scale, and gives the share a swimmer can climb out of, the bank heights in whole blocks over the top water block, the share with a way out within 10 and 24 blocks, and what the land is where it can't.
 - The `worldview` skill to look, and `worldview <seed> info x z` for one column's ground, dry
   ground, smooth ground, water and map cell.
 - `worldview <seed> dryrivers 0 0` counts the map's river cells with no river or lake water in their own 32-block square, and which of them have it on their line a few blocks off: the meander (`source.rs`, up to 43 blocks) draws a river off its map line, so a cell's square can miss its own river. It is 99% of them (seed 1 581 cells, 578 with water on their line; 42 701, 696; 1337 805, 800). The rest are the last cell of a river into the sea, a beach the river stops short of (`ends`, below 0.15). Zero are a stretch with a gap in its water. `worldview <seed> course x z` lists one stretch's reach, levels and the blocks' ground and water along it.

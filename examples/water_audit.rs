@@ -164,9 +164,93 @@ fn uncontained(map: &WorldMap) -> usize {
     count
 }
 
+// `--banks`, in whole blocks over the top water block: a floating swimmer climbs out onto a bank this high (`CLIMB_OUT_SPEED`), then walks up a block a block.
+const CLIMB: f64 = 1.0;
+const WALK: f64 = 1.0;
+// Upper ends of the bank height bins, in blocks over the surface; the last bin is everything over.
+const BINS: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 5.0, 8.0];
+// Why a bank can't be climbed: `CAUSES[i]` names `Banks::causes[i]`.
+const CAUSES: [&str; 4] = ["mountain", "canyon", "valley", "plain"];
+
+#[derive(Default)]
+struct Banks {
+    edges: usize,
+    climbable: usize,
+    // the bank's height at the water's edge, and the most it rises within 3 blocks of it
+    edge: [usize; 7],
+    rise: [usize; 7],
+    // edges within the window's middle, and of them those with a climbable edge at 0, 10 and 24 blocks
+    inner: usize,
+    near: [usize; 3],
+    causes: [usize; 4],
+    // blocks the map's smooth ground stands over the water at unclimbable edges, summed
+    incision: f64,
+}
+
+fn bin(h: f64) -> usize {
+    BINS.iter().position(|&b| h <= b).unwrap_or(BINS.len())
+}
+
+// Every edge between `kind` water and dry ground in a block-scale window round each pick, walked 3 blocks out.
+fn banks(t: &WorldTerrain, map: &WorldMap, picks: &[usize], kind: WaterKind) -> Banks {
+    let dim = map.dim();
+    let mut b = Banks::default();
+    let n = 96i64;
+    for &i in picks {
+        let (x0, z0) = map.cell_centre(i % dim, i / dim);
+        let at = |x: i64, z: i64| ((x0 as i64 + x - n / 2) as f64, (z0 as i64 + z - n / 2) as f64);
+        let s: Vec<_> = (0..n * n).map(|q| { let (x, z) = at(q % n, q / n); t.sample(x, z) }).collect();
+        let get = |x: i64, z: i64| (0..n).contains(&x) && (0..n).contains(&z);
+        let mut edges = Vec::new();
+        for z in 0..n {
+            for x in 0..n {
+                let p = &s[(z * n + x) as usize];
+                if p.water_kind != kind {
+                    continue;
+                }
+                let surface = p.water_surface as f64;
+                let top = water_block_top(p.water_surface) as f64;
+                for (dx, dz) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                    let dry = |d: i64| get(x + dx * d, z + dz * d).then(|| &s[((z + dz * d) * n + x + dx * d) as usize]).filter(|q| q.water_kind == WaterKind::None);
+                    let Some(first) = dry(1) else { continue };
+                    let mut heights = vec![first.height.round() - top];
+                    for d in 2..=3 {
+                        match dry(d) { Some(q) => heights.push(q.height.round() - top), None => break }
+                    }
+                    let rise = heights.iter().copied().fold(f64::MIN, f64::max);
+                    let ok = heights[0] <= CLIMB && heights.windows(2).all(|w| w[1] - w[0] <= WALK);
+                    edges.push((x, z, ok));
+                    b.edges += 1;
+                    b.climbable += ok as usize;
+                    b.edge[bin(heights[0])] += 1;
+                    b.rise[bin(rise)] += 1;
+                    if !ok {
+                        let (wx, wz) = at(x, z);
+                        let (u, v) = map.to_cell(wx, wz);
+                        let c = map.index((u.round() as usize).min(dim - 1), (v.round() as usize).min(dim - 1));
+                        let cause = if map.landform[c] == ochre_world::worldmap::landform::MOUNTAIN { 0 } else if map.canyon[c] != 0 { 1 } else if map.valley[c] != 0 { 2 } else { 3 };
+                        b.causes[cause] += 1;
+                        b.incision += map.height_at(wx, wz) as f64 - surface;
+                    }
+                }
+            }
+        }
+        let ways_out: Vec<_> = edges.iter().filter(|e| e.2).collect();
+        for &(x, z, ok) in edges.iter().filter(|e| (e.0 - n / 2).abs() < n / 4 && (e.1 - n / 2).abs() < n / 4) {
+            b.inner += 1;
+            let nearest = if ok { 0 } else { ways_out.iter().map(|w| (w.0 - x).pow(2) + (w.1 - z).pow(2)).min().unwrap_or(i64::MAX) };
+            for (k, r) in [0i64, 10, 24].into_iter().enumerate() {
+                b.near[k] += (nearest <= r * r) as usize;
+            }
+        }
+    }
+    b
+}
+
 fn main() {
     let seed: u64 = std::env::args().nth(1).expect("a seed").parse().unwrap();
     let fine = std::env::args().any(|arg| arg == "--fine");
+    let bank_check = std::env::args().any(|arg| arg == "--banks");
     let start = Instant::now();
     let map = Arc::new(ochre_world::worldmap::generate(
         seed as _,
@@ -208,7 +292,7 @@ fn main() {
         .collect();
     let mut kinds = Vec::new();
     for (name, kind, picks) in [
-        ("rivers", WaterKind::River, rivers),
+        ("rivers", WaterKind::River, rivers.clone()),
         ("lakes", WaterKind::Lake, edge_picks(&map, WaterCell::Lake)),
         (
             "coasts",
@@ -219,6 +303,20 @@ fn main() {
         let mut marks = Vec::new();
         let counts = audit(&t, &map, &picks, kind, fine, &mut marks);
         kinds.push((name, counts, marks));
+    }
+    if bank_check {
+        let lakes = edge_picks(&map, WaterCell::Lake);
+        for (name, kind, picks) in [("rivers", WaterKind::River, &rivers), ("lakes", WaterKind::Lake, &lakes)] {
+            let b = banks(&t, &map, picks, kind);
+            let share = |v: usize, of: usize| 100.0 * v as f64 / of.max(1) as f64;
+            let bins = |h: &[usize; 7]| h.iter().map(|&v| format!("{:.1}", share(v, b.edges))).collect::<Vec<_>>().join(" ");
+            println!("BANKS seed={seed} {name} windows={} edges={} climbable={:.1}% way_out_within_0/10/24={:.1}/{:.1}/{:.1}%", picks.len(), b.edges, share(b.climbable, b.edges), share(b.near[0], b.inner), share(b.near[1], b.inner), share(b.near[2], b.inner));
+            println!("BANKS seed={seed} {name} edge_blocks% (0 1 2 3 4-5 6-8 >8) {}", bins(&b.edge));
+            println!("BANKS seed={seed} {name} rise_in_3% (0 1 2 3 4-5 6-8 >8) {}", bins(&b.rise));
+            let stuck = b.edges - b.climbable;
+            let causes = CAUSES.iter().zip(b.causes).map(|(c, v)| format!("{c}={:.0}%", share(v, stuck))).collect::<Vec<_>>().join(" ");
+            println!("BANKS seed={seed} {name} unclimbable by {causes} mean_smooth_over_water={:.1}", b.incision / stuck.max(1) as f64);
+        }
     }
     for (name, _, marks) in &kinds {
         for m in marks {

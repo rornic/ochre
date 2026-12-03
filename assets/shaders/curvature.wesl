@@ -24,6 +24,8 @@ struct Bends {
     haze: array<vec4<f32>, 64>,
     // how much of its sway the foliage keeps in x, see `foliage.wesl`
     sway: vec4<f32>,
+    // fog over the low ground, see `fog_layer`
+    fog_layers: array<vec4<f32>, 5>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> curvature: Bends;
@@ -57,6 +59,11 @@ fn eye() -> vec3<f32> {
 // How much sway the foliage keeps at the camera, 0..1: less in a sheltered hollow, where the wind is quiet.
 fn sway_kept() -> f32 {
     return curvature.sway.x;
+}
+
+// Fog over the low ground (`fog.wesl`, `Curvature::fog_layers`): 0 its bed, 1 and 2 its mist banks, 3 the haze's lean to blue, its glow toward the sun and the wind's way, 4 how warm the far veil is.
+fn fog_layer(i: u32) -> vec4<f32> {
+    return curvature.fog_layers[i];
 }
 
 // What the camera's climate does to the land, see `frost.wesl`.
