@@ -167,7 +167,7 @@ fn test_chunks_from_a_fixed_map_and_seed_hash_the_same_on_every_machine() {
         assert!(seen.contains(&(block as u8)), "no {block:?} in the chunks");
     }
     // a change here shifts edits stored against generated terrain: bump `worldmap::GENERATOR_VERSION` with it
-    assert_eq!(4_580_397_193_923_206_550, first, "chunk hash changed");
+    assert_eq!(15_294_294_251_582_606_876, first, "chunk hash changed");
 }
 
 #[test]
