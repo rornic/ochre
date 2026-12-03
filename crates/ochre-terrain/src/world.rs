@@ -154,6 +154,12 @@ impl World {
     }
 
     /// The block at `block`, or air in a chunk not generated yet.
+    /// Whether a point is under the water's drawn surface (`WATER_SURFACE` into its top block): the one test the view's murk and the ambience's underwater sound share, so they change together.
+    pub fn under_water(&self, at: bevy::math::Vec3) -> bool {
+        let block = at.round().as_i64vec3();
+        self.get_block_at(block) == BlockType::Water && (at.y < block.y as f32 + crate::generate::generator::WATER_SURFACE || self.get_block_at(block + I64Vec3::Y) == BlockType::Water)
+    }
+
     pub fn get_block_at(&self, block: I64Vec3) -> BlockType {
         let size = CHUNK_SIZE as i64;
         self.chunk(ChunkCoordinate::containing(block))

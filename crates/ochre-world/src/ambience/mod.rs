@@ -28,10 +28,11 @@ use bevy::{
 use crate::atmosphere::{EasedFeel, Feel};
 use crate::sky::{sun_direction, DaylightShare, TimeOfDay};
 pub(crate) use ochre_base::math::smoothstep;
-use ochre_base::{block::BlockType, WATER_LEVEL};
+use ochre_base::WATER_LEVEL;
 use ochre_terrain::world::World;
 pub(crate) use wind::SAMPLE_RATE;
-pub use wind::{wind_strength, Wind, WindDials};
+pub use haze::MistBanks;
+pub use wind::{gust_at, wind_direction, wind_strength, Wind, WindDials};
 
 /// Wind and loops, each as loud as the camera's `Surroundings` call for.
 pub struct AmbiencePlugin;
@@ -64,6 +65,8 @@ impl Plugin for SurroundingsPlugin {
             .init_resource::<WindDials>()
             .init_resource::<Surroundings>()
             .init_resource::<EasedFeel>()
+            .init_resource::<crate::atmosphere::HeightFog>()
+            .init_resource::<MistBanks>()
             .add_systems(Update, sense_surroundings.in_set(SenseSurroundings))
             .add_systems(Update, ease_feel.after(SenseSurroundings))
             .add_systems(Update, haze::sense_haze.after(ease_feel));
@@ -222,7 +225,7 @@ fn sense_surroundings(
     *around = Surroundings {
         altitude: eye.y - ground,
         speed,
-        underwater: world.get_block_at(eye.floor().as_i64vec3()) == BlockType::Water,
+        underwater: world.under_water(eye),
         water: water / total,
         trees: trees / total,
         trees_overhead: overhead / overhead_total,

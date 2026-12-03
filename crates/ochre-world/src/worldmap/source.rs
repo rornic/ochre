@@ -24,6 +24,8 @@ const SHORE_SMOOTH: f64 = 5.0;
 
 // How far either side of still water's level, in blocks, the ground is held to its smooth ground's side (`contain`).
 pub(super) const HOLD: f64 = 1.5;
+// The most dry ground is held over still water's level: more rounds up to a bank two blocks over a whole-block level, too high to climb out onto.
+const HOLD_OVER: f64 = 1.0;
 // Blocks over which ground detail is calmed to nothing at still water's edge, so shores and beds are smooth.
 const CALM: f64 = 8.0;
 
@@ -94,8 +96,12 @@ const SPRING_RIM: f32 = 1.6;
 // Past the rim the ground falls away from it a block for each block out, over this far, so it stands in a mound.
 const SPRING_MOUND: f32 = 4.0;
 
-// Tableland weight over which a river runs in a gorge: its banks widen up to 4 times and rise as a wall, not a slope.
+// Tableland weight over which a river runs in a gorge: its banks widen up to 4 times and rise as a wall, not a slope, fully from `GORGE_WALL`.
 const GORGE_FROM: f64 = 0.2;
+const GORGE_WALL: f64 = 0.4;
+// A gorge's wall gives way to a slope out of it in patches about this many blocks apart, wherever the noise is over `WAY_OUT`.
+const WAY_OUT_SPACING: f64 = 24.0;
+const WAY_OUT: (f64, f64) = (0.15, 0.35);
 
 // How much of the map's tree density a point keeps, `keeps` to 1, over grove and clearing patches; at most 1.
 fn grove(seed: u32, x: f64, z: f64, cell: f64, keeps: f64) -> f64 {
@@ -112,14 +118,19 @@ fn channel(ground: f32, river: RiverHit, gorge: f64) -> f32 {
     // the rim, a block over the water's edge, is cut or built from the land's height to hold the water in
     let rim = (river.surface + freeboard(river.width)).max(river.surface.ceil() - 0.4);
     // where land lies far under the water (a river at lake level over a dip) the bank is a levee as wide
-    let width = bank_width(river, gorge).max(((rim - ground) * LEVEE_RUN).min(LEVEE_MAX));
+    let levee = ((rim - ground) * LEVEE_RUN).min(LEVEE_MAX);
+    // where land stands far over it the bank is cut back as wide, so a body can climb out, but a gorge keeps its wall
+    let wall = smoothstep(GORGE_FROM, GORGE_WALL, gorge) as f32;
+    let cut = ((ground - rim) * CUT_RUN).min(CUT_MAX).min(SEAM / river.grade.max(0.0)) * (1.0 - wall);
+    let narrow = bank_width(river, gorge).max(levee);
+    let width = narrow.max(cut);
     let t = ((river.distance - half) / width).clamp(0.0, 1.0);
     // The bank joins the surrounding terrain over its width; block-level containment against nearby water comes after.
-    let rise = if gorge > GORGE_FROM {
-        t * t * t
-    } else {
-        t * (2.0 - t)
-    };
+    // a cut bank is flat at the water and where it meets the land, so a body steps out onto a shelf; a gorge's floor runs on to its wall
+    let shelf = (width / narrow - 1.0).min(1.0);
+    let plain = t * (2.0 - t);
+    let soft = plain + (t * t * (3.0 - 2.0 * t) - plain) * shelf;
+    let rise = soft + (t * t * t - soft) * wall;
     rim + (ground - rim) * rise
 }
 
@@ -132,6 +143,11 @@ fn bed_height(river: RiverHit) -> f32 {
 // Blocks across a levee runs for each block it falls, and the widest one, within a river's reach.
 const LEVEE_RUN: f32 = 1.5;
 const LEVEE_MAX: f32 = 30.0;
+// Blocks across a cut bank runs for each block it rises, so its steepest (37 degrees) stays under where cliffs start, and the widest, within a river's reach.
+const CUT_RUN: f32 = 2.0;
+const CUT_MAX: f32 = 40.0;
+// Where a point's nearest stretch changes the level it is cut to changes too, by about the grade times the cut's width: keep that step this low.
+const SEAM: f32 = 1.5;
 
 fn bank_width(river: RiverHit, gorge: f64) -> f32 {
     let width = 2.0 + river.width * 0.25;
@@ -183,14 +199,14 @@ fn hold_by(mut ground: f64, base: f64, by: &[Option<Still>; 4], wet: Option<Stil
     ground
 }
 
-// `ground` held to still water at `level` on its smooth ground's side, by as much as it is (up to `HOLD`).
+// `ground` held to still water at `level` on its smooth ground's side, by as much as it is (up to `HOLD`, or `HOLD_OVER` over it).
 fn contain(ground: f64, base: f64, level: f64, under: bool) -> f64 {
     let t = (base - level).abs().min(HOLD);
     if under {
         // at least half a block under, so it rounds to the block under the water's
         ground.min(level - t.max(0.55))
     } else {
-        ground.max(level + t)
+        ground.max(level + t.min(HOLD_OVER))
     }
 }
 
@@ -1042,7 +1058,8 @@ impl WorldTerrain {
         // a river over tableland runs in a gorge
         let gorge = if rivers[0].is_some() {
             let mountain = self.landform_cover(x, z);
-            self.tableland(x, z, base - WATER_LEVEL as f64, mountain)
+            let way_out = perlin(seed ^ 0x0A7E, x / WAY_OUT_SPACING, z / WAY_OUT_SPACING);
+            self.tableland(x, z, base - WATER_LEVEL as f64, mountain) * (1.0 - smoothstep(WAY_OUT.0, WAY_OUT.1, way_out))
         } else {
             0.0
         };
@@ -1211,6 +1228,32 @@ impl WorldTerrain {
 impl TerrainSource for WorldTerrain {
     fn bounds(&self) -> ochre_base::WorldBounds {
         self.map.config.bounds
+    }
+
+    // the four map cells round the point, each its way downstream, blended by nearness, so the way turns smoothly between cells
+    fn river_flow(&self, x: f64, z: f64) -> [f32; 2] {
+        if self.water(x, z).kind != WaterKind::River {
+            return [0.0, 0.0];
+        }
+        let map = &self.map;
+        let (u, v) = map.to_cell(x, z);
+        let (u0, v0) = (u.floor(), v.floor());
+        let (fu, fv) = ((u - u0) as f32, (v - v0) as f32);
+        let max = map.dim() as i64 - 1;
+        let way = |cx: i64, cz: i64| {
+            let i = map.index(cx.clamp(0, max) as usize, cz.clamp(0, max) as usize);
+            match map.down[i] {
+                super::NO_FLOW => [0.0, 0.0],
+                d => {
+                    let (dx, dz) = super::NEIGHBOURS[d as usize];
+                    let len = ((dx * dx + dz * dz) as f32).sqrt();
+                    [dx as f32 / len, dz as f32 / len]
+                }
+            }
+        };
+        let (cx, cz) = (u0 as i64, v0 as i64);
+        let corners = [(way(cx, cz), (1.0 - fu) * (1.0 - fv)), (way(cx + 1, cz), fu * (1.0 - fv)), (way(cx, cz + 1), (1.0 - fu) * fv), (way(cx + 1, cz + 1), fu * fv)];
+        corners.iter().fold([0.0, 0.0], |[ax, az], ([dx, dz], w)| [ax + dx * w, az + dz * w])
     }
 
     fn seed(&self) -> u32 {
@@ -1981,10 +2024,31 @@ mod river_bank_tests {
             surface: 100.0,
             bed: 99.0,
             depth: 1.0,
+            grade: 0.0,
         };
         assert!(channel(80.0, river, 0.0) >= 100.2);
         river.distance = 100.0;
         assert_eq!(channel(80.0, river, 0.0), 80.0);
+    }
+
+    #[test]
+    fn a_bank_cut_into_high_ground_slopes_out_gently_but_a_torrent_keeps_its_narrow_bank() {
+        let river = RiverHit {
+            distance: 0.0,
+            width: 4.0,
+            surface: 100.0,
+            bed: 98.5,
+            depth: 1.5,
+            grade: 0.0,
+        };
+        let ground = 120.0;
+        let at = |out: f32, river: RiverHit| channel(ground, RiverHit { distance: 2.0 + out, ..river }, 0.0);
+        for step in 0..100 {
+            let out = step as f32 * 0.5;
+            assert!(at(out + 0.5, river) - at(out, river) <= 0.5 * 0.76, "too steep {out} blocks out");
+        }
+        let torrent = RiverHit { grade: 0.5, ..river };
+        assert_eq!(at(6.0, torrent), ground);
     }
 
     #[test]
@@ -1995,6 +2059,7 @@ mod river_bank_tests {
             surface: 100.0,
             bed: 98.0,
             depth: 2.0,
+            grade: 0.0,
         };
         // no tableland, or too little: today's bank, width and profile
         assert_eq!(bank_width(river, 0.0), bank_width(river, GORGE_FROM));
@@ -2237,5 +2302,40 @@ mod river_bank_tests {
             }
         }
         assert!(banks > 20, "only {banks} river banks round the bend");
+    }
+}
+
+#[cfg(test)]
+mod river_flow_tests {
+    use super::super::test_terrain;
+    use ochre_base::terrain_source::{TerrainSource, WaterKind};
+
+    #[test]
+    fn a_river_flows_one_way_downstream_and_nothing_else_flows() {
+        let terrain = test_terrain(1);
+        let (mut rivers, mut uphill) = (0, 0);
+        for x in (-6000..6000).step_by(37) {
+            for z in (-6000..6000).step_by(41) {
+                let (x, z) = (x as f64, z as f64);
+                let [dx, dz] = terrain.river_flow(x, z);
+                let length = (dx * dx + dz * dz).sqrt();
+                if terrain.water(x, z).kind != WaterKind::River {
+                    assert_eq!(length, 0.0, "flow off a river at {x},{z}");
+                    continue;
+                }
+                assert!(length <= 1.0 + 1e-5);
+                if length < 0.5 {
+                    continue;
+                }
+                rivers += 1;
+                // a few blocks downstream the surface is no higher, give or take a block where it steps
+                let ahead = terrain.water(x + dx as f64 * 8.0 / length as f64, z + dz as f64 * 8.0 / length as f64);
+                if ahead.kind == WaterKind::River && ahead.surface > terrain.water(x, z).surface + 0.5 {
+                    uphill += 1;
+                }
+            }
+        }
+        assert!(rivers > 20, "only {rivers} river samples");
+        assert!(uphill * 10 < rivers, "{uphill} of {rivers} flowed uphill");
     }
 }

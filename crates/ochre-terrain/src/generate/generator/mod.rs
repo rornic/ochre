@@ -29,3 +29,5 @@ pub(crate) use lod::MAX_SKIRT_CELLS;
 pub(super) use shading::FACE_NORMAL_OFFSET;
 pub(super) use terrain::{block_gradient, column_block};
 pub use terrain::{surface_block, FREEZE_TEMPERATURE};
+/// How far over its block's middle a full water block's surface is drawn.
+pub const WATER_SURFACE: f32 = shading::WATER_TOP;

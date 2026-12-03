@@ -45,6 +45,16 @@ impl WindDials {
     pub(super) fn breeze(&self) -> f32 {
         self.breeze.get()
     }
+
+    /// How hard the wind blows where the camera is, 0..1, storms and the steppe's breeze included.
+    pub fn strength(&self) -> f32 {
+        self.strength.get()
+    }
+
+    /// The gust the foliage has at the camera, 0..1 (`gust_at`).
+    pub fn gust(&self) -> f32 {
+        self.gust.get()
+    }
 }
 
 /// An f32 shared between threads through its bits, for sounds made as they play to read what they follow.

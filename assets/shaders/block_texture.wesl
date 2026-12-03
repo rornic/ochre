@@ -294,7 +294,7 @@ fn block_mean(vertex_alpha: f32) -> vec4<f32> {
         vec3<f32>(0.0794, 0.0919, 0.1288), // shale
         vec3<f32>(0.2386, 0.2275, 0.2477), // compacted granite
         vec3<f32>(0.0572, 0.0660, 0.0918), // compacted shale
-        vec3<f32>(0.4925, 0.4896, 0.5003), // steppe top
+        vec3<f32>(0.4824, 0.4798, 0.4874), // steppe top
         vec3<f32>(0.4945, 0.4945, 0.4945), // tall grass
         vec3<f32>(0.3000, 0.3000, 0.3000), // fern
         vec3<f32>(0.4006, 0.0749, 0.0165), // poppy

@@ -1093,3 +1093,17 @@ Other passes are unchanged (shadows 5.6 and 6.2 ms, prepass 1.3 and 1.8 ms). The
 The same woodland view at 3440x1440 with the sea and a river in it. The GPU lowers its clock as its load falls, so passes a change doesn't touch slow down too; runs alternated and are read raw. Switching parts of the water shader off one at a time put the water at about 4.5 ms of the 14 ms opaque pass: the swell about 1.6, ripples 1.3, the brush strokes 1.2, the glint 0.5, the cloud reflection 0.3. Both wave loops worked out every wave at every pixel, including those faded to exactly nothing by distance or shrunk under a pixel, and the domain warp under them. They now skip those, which leaves the output unchanged: `main_opaque_pass_3d` 13.8 to 14.3 ms before, 12.7 to 13.1 after.
 
 The painted shadow band's two extra lookups now fade out between 64 and 128 blocks, past which a shadow keeps its wobbled edge alone: 12.7 to 12.8 ms without, 12.5 to 12.8 with, as little of this view lies past 128 blocks. `ShadowFilteringMethod::Hardware2x2` instead of `Gaussian` takes it to 11.5 to 11.7 ms, and stills of tree shadows at 10 to 30 blocks barely differ; it isn't taken until it's judged in motion.
+
+## The fog's floor sensed from the world map (2026-12-03)
+
+Flying fast had become a stutter of one long frame a second. The fog's floor was sensed every 0.5 s from 49 ground heights out to 1500 blocks through `RegionStore::get_height`, which computes a missing region on the calling thread, here the main thread, and the outer rings always lie past what the loaders have built. Timed alone on seed 1 over 20 senses on a cold cache: 17 ms a sense on average at 6 blocks a second (worst 158), 334 ms at 160 (worst 571). The floor now reads `TerrainSource::height`, the world map's own height: 2.7 us a point, 0.23 blocks from the region's on average over 300 points (worst 10.9, where the ground is carved).
+
+A game hosting its own server, under `xvfb-run` on the RTX 2060, 10 s sprinting on foot then 20 s sprint-flying (160 blocks a second), two runs of each build, other agents' games running alongside:
+
+| build | fly fps | worst frame each second, median / max | rollbacks in flight | walk fps |
+|---|---|---|---|---|
+| before the fog | 12.9, 14.4 | 112 / 180, 103 / 140 ms | 1, 0 | 18.1, 21.4 |
+| fog, regions | 8.9, 6.8 | 772 / 1137, 1071 / 1824 ms | 22, 15 | 25.9, 24.2 |
+| fog, world map | 16.8, 14.5 | 83 / 111, 97 / 144 ms | 0, 0 | 29.1, 21.2 |
+
+The rollbacks were the long frames: a stalled client runs its backlog of ticks at once and is corrected. `sensing_the_fogs_floor_computes_no_region_on_the_main_thread` fails on the old read.

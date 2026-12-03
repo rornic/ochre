@@ -26,7 +26,7 @@ pub use features::{Feature, FeatureKind};
 pub use source::{RiverCourse, WorldTerrain};
 
 /// Bump when generation changes: player edits are stored against generated terrain, so other versions are refused.
-pub const GENERATOR_VERSION: u32 = 116;
+pub const GENERATOR_VERSION: u32 = 117;
 
 /// How big the world is and how finely its map is drawn. Both are config, not constants.
 #[derive(Debug, Copy, Clone, PartialEq, serde::Deserialize)]

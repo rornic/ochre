@@ -40,7 +40,7 @@ use bevy::{
     post_process::{bloom::Bloom, effect_stack::Vignette},
     render::view::Msaa,
 };
-use ochre_base::{block::BlockType, WATER_LEVEL, WORLD_HEIGHT};
+use ochre_base::{WATER_LEVEL, WORLD_HEIGHT};
 use ochre_terrain::{
     chunk::CHUNK_SIZE,
     settings::RendererSettings,
@@ -234,7 +234,7 @@ pub(crate) fn update_underwater_effects(
         .expect("player does not exist");
 
     let eye = player_transform.translation + camera_transform.translation;
-    if world.get_block_at(eye.round().as_i64vec3()) == BlockType::Water {
+    if world.under_water(eye) {
         if dry_defaults.is_none() {
             *dry_defaults = Some(DryDefaults {
                 fog: fog.clone(),

@@ -85,17 +85,20 @@ pub struct Curvature {
     pub haze: [f32; 256],
     /// How much of its sway the foliage keeps, 1 for all of it, in `x`: the rest is padding, see `foliage.wesl`.
     pub sway: [f32; 4],
+    /// Fog over the low ground (`fog.wesl`): a bed that thins with height (per-block density at its floor, the floor's height, blocks per e-fold up, how much it may hide), then mist banks (per-block density, the floor their top rises and falls about, how far, how much they may hide; then their drift in x and z, how much is burned off, blocks across), then how far nearer haze leans blue, how much more it glows toward the sun and the way the wind blows in x and z, then how far the far veil takes the haze's colour instead of the sky's blue; zero density for none.
+    pub fog_layers: [f32; 20],
 }
 
 impl FromWorld for Curvature {
     fn from_world(world: &mut World) -> Self {
-        let buffer = ShaderBuffer::new(vec![0.0f32; 276], RenderAssetUsages::default());
+        let buffer = ShaderBuffer::new(vec![0.0f32; 296], RenderAssetUsages::default());
         Self {
             buffer: world.resource_mut::<Assets<ShaderBuffer>>().add(buffer),
             last: [0.0; 4],
             cold: ochre_base::cold::shader_values(0.0, 1.0, false, 0.0),
             haze: [1.0; 256],
             sway: [1.0, 0.0, 0.0, 0.0],
+            fog_layers: [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -120,6 +123,7 @@ fn update_curvature(
         buffer.extend_from_slice(&curvature.cold);
         buffer.extend_from_slice(&curvature.haze);
         buffer.extend_from_slice(&curvature.sway);
+        buffer.extend_from_slice(&curvature.fog_layers);
     }
     curvature.last = now;
 }
