@@ -16,6 +16,8 @@ pub struct RiverHit {
     pub bed: f32,
     /// How deep the water is at the centre line, not counting the column of a fall's lip.
     pub depth: f32,
+    /// Blocks the stretch's water falls for each block along it.
+    pub grade: f32,
 }
 
 // Points along each stretch between two cells (every few blocks) where a river's water level is worked out.
@@ -157,6 +159,13 @@ impl RiverProfiles {
     /// How far along the stretch from `cell`, 0..1, its river reaches, see `ends`.
     fn end(&self, cell: usize) -> f32 {
         self.ends[self.index[cell] as usize]
+    }
+
+    fn grade(&self, cell: usize) -> f32 {
+        let n = self.index[cell] as usize;
+        let (s, levels) = (&self.stretches[n], &self.data[n]);
+        let chord = ((s.b.0 - s.a.0).powi(2) + (s.b.1 - s.a.1).powi(2)).sqrt() as f32;
+        (levels[0] - levels[PROFILE_POINTS]) / chord.max(1.0)
     }
 
     pub(super) fn course(&self, cell: usize) -> Option<(f32, [f32; PROFILE_POINTS + 1], Stretch)> {
@@ -880,6 +889,7 @@ impl WorldMap {
                     surface,
                     bed: surface.min(ahead) - depth,
                     depth,
+                    grade: profiles.grade(i),
                 };
                 found.push((margin, hit, profiles.stem[n as usize]));
             }
