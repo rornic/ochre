@@ -112,6 +112,25 @@ pub(super) struct Rings {
     wet_target: f32,
     wet: f32,
     drift: Vec2,
+    // the sense under way: the next compass point, and the heights and water closeness gathered so far
+    point: usize,
+    heights: Vec<f32>,
+    wet_sum: f32,
+}
+
+// One compass point of a sense: its haze on the three rings, and the ground and water on the floor's rings.
+fn sense_point(rings: &mut Rings, world: &World, eye: Vec3, point: usize) {
+    let terrain = world.region_store.terrain();
+    // the shader's turn is 0 at -pi round to 16 at pi, see `haze_toward`
+    let angle = (point as f32 / POINTS as f32 - 0.5) * TAU;
+    for (ring, distance) in RINGS.into_iter().enumerate() {
+        let (x, z) = ((eye.x + angle.cos() * distance) as f64, (eye.z + angle.sin() * distance) as f64);
+        rings.target[point][ring] = haze_of(&Atmosphere::of(&Feel::at(terrain, x, z)));
+    }
+    let angle = point as f32 / POINTS as f32 * TAU;
+    rings.heights.extend(FLOOR_RINGS.map(|distance| store_height(world, eye.x + angle.cos() * distance, eye.z + angle.sin() * distance)));
+    let (x, z) = (eye.x + angle.cos() * FLOOR_RINGS[0], eye.z + angle.sin() * FLOOR_RINGS[0]);
+    rings.wet_sum += terrain.water_closeness(x as f64, z as f64);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -130,28 +149,28 @@ pub(super) fn sense_haze(
         return;
     };
     rings.since += time.delta_secs();
-    if !rings.started || rings.since >= SENSE_SECONDS {
+    let eye = camera.translation();
+    // a sense starts only once the last is done, as at a low frame rate a sweep can outlast `SENSE_SECONDS`
+    if !rings.started || (rings.since >= SENSE_SECONDS && rings.point > POINTS) {
         rings.since = 0.0;
-        let eye = camera.translation();
-        let terrain = world.region_store.terrain();
-        for (point, target) in rings.target.iter_mut().enumerate() {
-            // the shader's turn is 0 at -pi round to 16 at pi, see `haze_toward`
-            let angle = (point as f32 / POINTS as f32 - 0.5) * TAU;
-            for (ring, distance) in RINGS.into_iter().enumerate() {
-                let (x, z) = ((eye.x + angle.cos() * distance) as f64, (eye.z + angle.sin() * distance) as f64);
-                target[ring] = haze_of(&Atmosphere::of(&Feel::at(terrain, x, z)));
-            }
+        rings.point = 0;
+        rings.heights = vec![store_height(&world, eye.x, eye.z)];
+        rings.wet_sum = world.region_store.terrain().water_closeness(eye.x as f64, eye.z as f64);
+    }
+    // a sense samples the full terrain about a hundred times, so it is spread a compass point a frame, all at once only on the first
+    while rings.point < POINTS {
+        let point = rings.point;
+        sense_point(&mut rings, &world, eye, point);
+        rings.point += 1;
+        if rings.started {
+            break;
         }
-        let mut heights = vec![store_height(&world, eye.x, eye.z)];
-        let mut wet = terrain.water_closeness(eye.x as f64, eye.z as f64);
-        for point in 0..POINTS {
-            let angle = point as f32 / POINTS as f32 * TAU;
-            heights.extend(FLOOR_RINGS.map(|distance| store_height(&world, eye.x + angle.cos() * distance, eye.z + angle.sin() * distance)));
-            let (x, z) = (eye.x + angle.cos() * FLOOR_RINGS[0], eye.z + angle.sin() * FLOOR_RINGS[0]);
-            wet += terrain.water_closeness(x as f64, z as f64);
-        }
-        rings.wet_target = wet / (POINTS + 1) as f32;
+    }
+    if rings.point == POINTS {
+        rings.point += 1;
+        rings.wet_target = rings.wet_sum / (POINTS + 1) as f32;
         // the low ground of the land only: on a coast the sea would set the floor and leave the gorges and hollows inland clear
+        let mut heights = std::mem::take(&mut rings.heights);
         heights.retain(|&height| height > WATER_LEVEL as f32);
         if heights.is_empty() {
             heights.push(WATER_LEVEL as f32);
