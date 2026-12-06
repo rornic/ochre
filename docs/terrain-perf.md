@@ -1107,3 +1107,29 @@ A game hosting its own server, under `xvfb-run` on the RTX 2060, 10 s sprinting 
 | fog, world map | 16.8, 14.5 | 83 / 111, 97 / 144 ms | 0, 0 | 29.1, 21.2 |
 
 The rollbacks were the long frames: a stalled client runs its backlog of ticks at once and is corrected. `sensing_the_fogs_floor_computes_no_region_on_the_main_thread` fails on the old read.
+
+## Mist light shared, the fog's sense spread over frames (2026-12-04)
+
+The fog shader worked out `mist_light` twice where the veil and the banks both showed, and the banks' mottle and paint at every pixel, though they count only where `bank_opacity > 0`. It now works out the light once for both, and the mottle and paint only under a bank. The output is the same by construction.
+
+Seed 1 at dawn (0.26, clock frozen, clear sky), three spots on the ground and 50 blocks up, under `xvfb-run` on the RTX 2060. The game is CPU-bound there and the GPU clocks down, so each pass is read as `main_opaque_pass_3d` over `early prepass` (same geometry, no fog), median of 24 readings 0.5 s apart. "Off" returns the colour unfogged, so base minus off is the atmosphere's cost. Two runs each of base and the new shader, alternated, on one binary with the shader swapped in the asset folder:
+
+| spot | base | new | off | atmosphere saved |
+|---|---|---|---|---|
+| steppe, ground | 3.91, 3.84 | 3.74, 3.75 | 2.46 | 9% |
+| steppe, air | 6.66, 6.57 | 6.28, 6.30 | 4.10 | 13% |
+| forest, ground | 4.93, 4.90 | 4.74, 4.76 | 3.69 | 13% |
+| forest, air | 5.07, 5.08 | 4.95, 4.94 | 3.92 | 11% |
+| jungle, ground | 2.10, 2.08 | 2.08, 2.03 | 1.81 | 12% |
+| jungle, air | 2.93, 2.94 | 2.84, 2.82 | 2.34 | 17% |
+
+The new shader beats base in every pair. The stills differ from base no more than two base runs differ from each other (wind, birds, swaying leaves).
+
+On the main thread, `sense_haze` took about 97 `TerrainSource` samples on one frame every 0.5 s. A sense now takes one compass point a frame, and only the first sense runs whole, so the fog is right from the start. A new sense waits for the last to finish. Timed round the system over 600-frame windows at the same spots (fps unchanged, 34 to 41):
+
+| | mean a frame | worst frame a window |
+|---|---|---|
+| before | 12 to 20 us | 325 to 640 us, median about 370 |
+| after | 19 to 25 us | 45 to 137 us |
+
+Total work rose about 6 us a frame, likely colder caches with the samples a frame apart, in exchange for removing a 0.3 to 0.6 ms spike twice a second. Bench vertex counts are unchanged.

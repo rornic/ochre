@@ -235,6 +235,12 @@ fn fogged(color: vec4<f32>, world_position: vec3<f32>, frag_coord: vec2<f32>) ->
     // where the cold's mist lies it is the bed, so the two aren't doubled
     let bed_opacity = layer_hides(view_position.y, height, distance, bed.x * (1.0 - chill), bed.y, bed.z, bed.w);
     let opacity = 1.0 - (1.0 - fog_opacity) * (1.0 - mist_opacity) * (1.0 - bed_opacity);
+    let bank_opacity = banks_hide(view_position, vec3<f32>(world_position.x, height, world_position.z), frag_coord);
+    // one light for the veil and the banks
+    var light = vec4<f32>(0.0);
+    if air.x > 0.0 || bank_opacity > 0.0 {
+        light = mist_light(vec3<f32>(world_position.x, height, world_position.z), facing_sun);
+    }
     // the pale blue veil over far land, pooled at the foot of each cliff
     var veil = 0.0;
     var veil_colour = sky;
@@ -242,20 +248,19 @@ fn fogged(color: vec4<f32>, world_position: vec3<f32>, frag_coord: vec2<f32>) ->
         let lum = dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722));
         let cool = blue * lum / max(dot(blue, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
         veil_colour = mix(cool, sky * (1.0 + SUN_HAZE_COLOUR * 0.5), max(sun_side, 0.0));
-        let light = mist_light(vec3<f32>(world_position.x, height, world_position.z), facing_sun);
         veil_colour = mix(veil_colour, light.rgb * dot(veil_colour, vec3<f32>(0.2126, 0.7152, 0.0722)), light.w * VEIL_LIT);
         let up = max(height - bed.y, 0.0);
         let foot = AERIAL_FOOT * exp(-up / AERIAL_FOOT_RISE) * (1.0 - exp(-distance / AERIAL_FOOT_SCALE));
         let far = AERIAL_MOST * (1.0 - exp(-distance / AERIAL_SCALE));
         veil = air.x * clamp((1.0 - (1.0 - far) * (1.0 - foot)) * (1.0 + AERIAL_SUN * sun_side), 0.0, AERIAL_MOST) * (1.0 - smoothstep(0.6, 0.95, distance / end));
     }
-    let bank_opacity = banks_hide(view_position, vec3<f32>(world_position.x, height, world_position.z), frag_coord);
-    let mottle = 1.0 + BANK_MOTTLE * (value_noise((world_position.xz - fog_layer(2u).xy) / BANK_MOTTLE_SIZE) - 0.5);
-    var pale = mix(sky, BANK_CREAM * dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722)) * BANK_LIFT, BANK_PALE) * (1.0 + BANK_GLOW * sun_glow * SUN_HAZE_COLOUR) * mottle;
+    var shown = mix(mix(color.rgb, sky, opacity), veil_colour, veil);
     // with the sun low the banks take its colour where it lights them and the sky's in their shade, at the brightness they had
     if bank_opacity > 0.0 {
-        let light = mist_light(vec3<f32>(world_position.x, height, world_position.z), facing_sun);
+        let mottle = 1.0 + BANK_MOTTLE * (value_noise((world_position.xz - fog_layer(2u).xy) / BANK_MOTTLE_SIZE) - 0.5);
+        var pale = mix(sky, BANK_CREAM * dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722)) * BANK_LIFT, BANK_PALE) * (1.0 + BANK_GLOW * sun_glow * SUN_HAZE_COLOUR) * mottle;
         pale = mix(pale, light.rgb * dot(pale, vec3<f32>(0.2126, 0.7152, 0.0722)), light.w);
+        shown = mix(shown, pale, bank_opacity);
     }
-    return vec4<f32>(mix(mix(mix(color.rgb, sky, opacity), veil_colour, veil), pale, bank_opacity), color.a);
+    return vec4<f32>(shown, color.a);
 }
