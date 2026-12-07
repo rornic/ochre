@@ -58,8 +58,16 @@ fn main() {
     )
     .insert_resource(winit_settings())
     .insert_resource(ClearColor(Color::BLACK))
-    .add_systems(Update, timed_shot)
+    .add_systems(Update, (timed_shot, part_grass))
     .run();
+}
+
+// the player parts the grass it walks through
+fn part_grass(
+    player: Query<&GlobalTransform, With<ochre_gameplay::player::Player>>,
+    mut bodies: ResMut<ochre_terrain::carpet::CarpetBodies>,
+) {
+    bodies.0 = player.iter().map(|t| (t.translation(), 0.6)).collect();
 }
 
 // the stats runs are unfocused, which Bevy otherwise throttles to 60 fps

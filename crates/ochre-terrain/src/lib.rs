@@ -78,6 +78,9 @@ impl Plugin for TerrainPlugin {
         app.insert_resource(world.expect("TerrainPlugin was built twice"))
             .insert_resource(self.renderer)
             .insert_resource(self.debug)
+            .init_resource::<carpet::CarpetBodies>()
+            .init_resource::<carpet::CarpetClearings>()
+            .init_resource::<carpet::Presses>()
             .add_systems(Startup, setup_terrain)
             .add_systems(
                 Update,
@@ -108,6 +111,7 @@ impl Plugin for TerrainPlugin {
                         .after(load_groups)
                         .before(unload_chunks),
                     carpet::load_carpets.after(load_chunks).after(apply_remeshes).before(unload_chunks),
+                    carpet::part_carpet,
                     unload_chunks,
                 ),
             );

@@ -26,6 +26,8 @@ struct Bends {
     sway: vec4<f32>,
     // fog over the low ground, see `fog_layer`
     fog_layers: array<vec4<f32>, 5>,
+    // where the grass carpet is pressed aside: x, z, radius, strength; `sway.y` of them in use, see `carpet::part_carpet`
+    parting: array<vec4<f32>, 64>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> curvature: Bends;
@@ -59,6 +61,15 @@ fn eye() -> vec3<f32> {
 // How much sway the foliage keeps at the camera, 0..1: less in a sheltered hollow, where the wind is quiet.
 fn sway_kept() -> f32 {
     return curvature.sway.x;
+}
+
+// How many places the grass carpet is pressed aside at, and the `i`th: x, z, radius in blocks and strength 0..1.
+fn partings() -> u32 {
+    return u32(curvature.sway.y);
+}
+
+fn parting(i: u32) -> vec4<f32> {
+    return curvature.parting[i];
 }
 
 // Fog over the low ground (`fog.wesl`, `Curvature::fog_layers`): 0 its bed, 1 and 2 its mist banks, 3 the haze's lean to blue, its glow toward the sun and the wind's way, 4 how warm the far veil is.

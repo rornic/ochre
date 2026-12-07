@@ -5,7 +5,7 @@ use crate::chunk::ChunkData;
 use crate::floor::Floor;
 use crate::generate::light::{SkyLight, MAX_LIGHT};
 use crate::grass::{grass_at, smoothstep, Country, Cover, Place};
-use bevy::math::{IVec3, Vec3};
+use bevy::math::{IVec3, Vec2, Vec3};
 use bevy::render::mesh::Mesh;
 use ochre_base::block::{BlockType, Face};
 use ochre_base::noise::fbm;
@@ -66,6 +66,9 @@ const TINT_SALT: u32 = 0x6CA2_9E73;
 // needs feel check: cold sedge runs from dun on rises to olive in hollows, its own colour rather than the ground's green
 const SEDGE_DUN: Vec3 = Vec3::new(0.52, 0.44, 0.28);
 const SEDGE_OLIVE: Vec3 = Vec3::new(0.4, 0.4, 0.22);
+// Grass in a clearing is cut to this height in blocks, and grows back to full from this share of its radius out.
+const STUBBLE: f32 = 0.08;
+const CLEARING_EDGE: f32 = 0.6;
 // Heath stands as its block did, about half a block, over the sedge.
 const HEATH_HEIGHT: f32 = 0.5;
 // How far a clump's root sinks into the ground, so a slope doesn't show daylight under it.
@@ -137,16 +140,25 @@ impl Column {
 }
 
 /// The chunk's carpet: clumps of painted blades off the block grid, each fading at its own distance from the camera.
-pub fn carpet_mesh(ground: &CarpetGround, noise: &dyn TerrainSource) -> Option<Mesh> {
+/// It's cut short within `clearings`, each a centre and a radius in blocks.
+pub fn carpet_mesh(ground: &CarpetGround, noise: &dyn TerrainSource, clearings: &[(Vec3, f32)]) -> Option<Mesh> {
     let tint = GrassTint::new(noise, ground.origin.as_vec3(), 1.0);
     let mut buffers = MeshBuffers::default();
     for column in &ground.columns {
-        mesh_column(column, ground.origin, &tint, noise, &mut buffers);
+        mesh_column(column, ground.origin, &tint, noise, clearings, &mut buffers);
     }
     (!buffers.vertices.is_empty()).then(|| buffers.build_mesh())
 }
 
-fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &dyn TerrainSource, buffers: &mut MeshBuffers) {
+// How much of its height grass at `world` keeps among `clearings`, 0 at a clearing's heart to 1 outside it.
+fn uncut(world: Vec3, clearings: &[(Vec3, f32)]) -> f32 {
+    clearings
+        .iter()
+        .map(|&(centre, radius)| smoothstep(radius * CLEARING_EDGE, radius, Vec2::new(world.x - centre.x, world.z - centre.z).length()))
+        .fold(1.0, f32::min)
+}
+
+fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &dyn TerrainSource, clearings: &[(Vec3, f32)], buffers: &mut MeshBuffers) {
     let cell = |block: BlockType| block.tile(Face::Side).atlas_cell();
     let world = column.cell + origin;
     let (x, z) = (world.x as f64, world.z as f64);
@@ -198,6 +210,8 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
             _ => grass.height,
         };
         let height = base * between((0.7, 1.15), jitter(3)) * if flower { UNDER_FLOWER } else { 1.0 };
+        let cut = STUBBLE.min(height);
+        let height: f32 = cut + (height - cut) * uncut(root + origin.as_vec3(), clearings);
         let sprite = match extra_sprite {
             Some(sprite) if k >= clumps => sprite,
             _ => sprites.pick(grass.country, height, jitter(4)),
@@ -226,7 +240,8 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
         };
         push_clump(buffers, &tuft, 1.0, sprite, root_tint, tip, column.lit, fade_code(fade, jitter(5)));
     }
-    if let Some(plant) = accent.filter(|&a| flower || matches!(a, BlockType::Fern | BlockType::BigFern)) {
+    let standing = uncut(top + origin.as_vec3(), clearings) > 0.5;
+    if let Some(plant) = accent.filter(|&a| standing && (flower || matches!(a, BlockType::Fern | BlockType::BigFern))) {
         mesh_plant(plant, world, top, column, grass_tint, buffers);
     }
 }
@@ -315,6 +330,16 @@ mod tests {
     fn the_shader_reads_the_fade_step_it_was_given() {
         let foliage = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/shaders/foliage.wesl")).unwrap();
         assert!(foliage.contains(&format!("const CARPET_FADE_STEP: f32 = {:?};", FADE_STEP)), "{FADE_STEP:?}");
+    }
+
+    #[test]
+    fn grass_is_cut_to_stubble_in_a_clearing_and_grows_back_toward_its_edge() {
+        let clearing = [(Vec3::new(10.0, 64.0, 10.0), 3.0)];
+        assert_eq!(0.0, uncut(Vec3::new(10.5, 64.0, 10.0), &clearing));
+        let edge = uncut(Vec3::new(12.4, 64.0, 10.0), &clearing);
+        assert!(edge > 0.0 && edge < 1.0, "{edge}");
+        assert_eq!(1.0, uncut(Vec3::new(14.0, 64.0, 10.0), &clearing));
+        assert_eq!(1.0, uncut(Vec3::ZERO, &[]));
     }
 
     #[test]

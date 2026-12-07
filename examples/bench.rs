@@ -138,7 +138,7 @@ fn chunks(regions: &Arc<RegionStore>, spawn: I64Vec3) {
     let mut best = Duration::MAX;
     for _ in 0..3 {
         let start = Instant::now();
-        vertices = grounds.iter().filter_map(|g| carpet_mesh(g, regions.terrain())).map(|m| m.count_vertices()).sum();
+        vertices = grounds.iter().filter_map(|g| carpet_mesh(g, regions.terrain(), &[])).map(|m| m.count_vertices()).sum();
         best = best.min(start.elapsed());
     }
     println!("{:>16}: {best:>8.1?} best of 3, {} chunks, {vertices} vertices", "carpets", grounds.len());
