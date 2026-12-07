@@ -40,6 +40,9 @@ const TWINKLE_BASE: f32 = 0.3;
 const SHEEN_SHARP: f32 = 18.0;
 const SHEEN_TILT: f32 = 0.18;
 const SHEEN_COLOUR: vec3<f32> = vec3<f32>(0.9, 1.0, 1.15);
+// needs feel check: green between frost patches reads as summer grass, so where frost reaches it dulls toward dun
+const BARE_DUN: vec3<f32> = vec3<f32>(1.3, 1.0, 0.6);
+const DULL: f32 = 0.8;
 
 struct Frost {
     // how much of the surface is frost, 0 to 1
@@ -53,9 +56,11 @@ struct Frost {
     glitter: f32,
     // the sun's and the sky's reflection off the plates, 0 to 1
     sheen: f32,
+    // how far frost reaches here at all, patches or not, 0 to 1
+    chill: f32,
 }
 
-const UNFROSTED: Frost = Frost(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+const UNFROSTED: Frost = Frost(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
 // `p` turned by `angle` radians, so each octave's lattice runs its own way and no square cells line up from above.
 fn turned(p: vec2<f32>, angle: f32) -> vec2<f32> {
@@ -184,13 +189,15 @@ fn frost_at(world_position: vec3<f32>, up: f32, sky: f32, block_rate: f32, tip: 
             glitter = spot * (TWINKLE_BASE + flash) * twinkle * near * amount * (0.35 + 0.65 * smoothstep(0.0, 0.4, to_sun.y));
         }
     }
-    return Frost(amount, thin, rim, seam, glitter, sheen);
+    return Frost(amount, thin, rim, seam, glitter, sheen, select(alive, 0.0, plant));
 }
 
 // `albedo` under frost: toward a cool off-white keeping most of the ground's light and dark, showing through thin
 // with dark seams between plates, a bright rim, and the glitter added.
-fn frosted(albedo: vec3<f32>, frost: Frost) -> vec3<f32> {
-    let luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+fn frosted(green_albedo: vec3<f32>, frost: Frost) -> vec3<f32> {
+    let luma = dot(green_albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let green = smoothstep(0.0, 0.08, green_albedo.g - max(green_albedo.r, green_albedo.b));
+    let albedo = mix(green_albedo, luma * BARE_DUN, frost.chill * green * DULL);
     let ground = clamp(luma / 0.22, 0.6, 1.4);
     var skin = FROST_ALBEDO * mix(1.0, ground, GROUND_SHOWS);
     // the ground's colour comes through thin plates
