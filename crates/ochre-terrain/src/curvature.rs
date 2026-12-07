@@ -87,11 +87,16 @@ pub struct Curvature {
     pub sway: [f32; 4],
     /// Fog over the low ground (`fog.wesl`): a bed that thins with height (per-block density at its floor, the floor's height, blocks per e-fold up, how much it may hide), then mist banks (per-block density, the floor their top rises and falls about, how far, how much they may hide; then their drift in x and z, how much is burned off, blocks across), then how far nearer haze leans blue, how much more it glows toward the sun and the way the wind blows in x and z, then how far the far veil takes the haze's colour instead of the sky's blue; zero density for none.
     pub fog_layers: [f32; 20],
+    /// Where the grass carpet is pressed aside, see `carpet::part_carpet`: per press its x and z, radius and strength, with `sway[1]` how many are in use.
+    pub parting: [f32; 4 * PARTINGS],
 }
+
+/// The most places the carpet can be pressed aside at once (`curvature.wesl`'s `parting`).
+pub const PARTINGS: usize = 64;
 
 impl FromWorld for Curvature {
     fn from_world(world: &mut World) -> Self {
-        let buffer = ShaderBuffer::new(vec![0.0f32; 296], RenderAssetUsages::default());
+        let buffer = ShaderBuffer::new(vec![0.0f32; 296 + 4 * PARTINGS], RenderAssetUsages::default());
         Self {
             buffer: world.resource_mut::<Assets<ShaderBuffer>>().add(buffer),
             last: [0.0; 4],
@@ -99,6 +104,7 @@ impl FromWorld for Curvature {
             haze: [1.0; 256],
             sway: [1.0, 0.0, 0.0, 0.0],
             fog_layers: [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            parting: [0.0; 4 * PARTINGS],
         }
     }
 }
@@ -124,6 +130,7 @@ fn update_curvature(
         buffer.extend_from_slice(&curvature.haze);
         buffer.extend_from_slice(&curvature.sway);
         buffer.extend_from_slice(&curvature.fog_layers);
+        buffer.extend_from_slice(&curvature.parting);
     }
     curvature.last = now;
 }

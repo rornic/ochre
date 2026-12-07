@@ -9,7 +9,7 @@ import super::block_texture::{
     material_sample, material_triplanar, material_uv, triplanar_footprint,
 };
 import super::hash::value_noise;
-import super::foliage::{is_flora, is_leaf, leaf_holes_filled, swayed};
+import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, swayed};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
 import super::world_light::painterly_world_relief_light;
@@ -102,7 +102,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     coarse = vertex.uv_b.y > 0.5;
 }
     // painted faces carry their plane coordinates in uv, see `material_uv`
-    var uv = vertex.uv;
+    var uv = card_uv(vertex.uv);
     // sculpted ground keeps its mark, and projects three ways in the fragment shader
     if !coarse && material_layer(vertex.color.a) >= 0 && vertex.uv.x > -512.0 {
         uv = material_uv(vertex.position, world_from_local[3].xyz, vertex.normal, vertex.uv);

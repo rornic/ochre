@@ -41,6 +41,7 @@ pub(crate) struct RemeshedGroup {
     meshes: ChunkMeshes,
     // each of its chunks, and whether it has anything to draw
     drawn: Vec<(ChunkCoordinate, bool)>,
+    carpets: Vec<(ChunkCoordinate, Option<Arc<crate::generate::generator::CarpetGround>>)>,
 }
 
 /// What meshing a chunk reads: the chunk and its 26 neighbours, None where it is empty or buried.
@@ -84,12 +85,11 @@ pub(crate) fn mesh_group(
     let origin = key.min_chunk();
     let mut parts = Vec::new();
     let mut drawn = Vec::new();
+    let mut carpets = Vec::new();
     for (coord, inputs) in chunks {
-        let meshes = inputs
-            .map(|(data, adjacent)| {
-                generate_chunk_mesh(data, adjacent, coord, regions)
-            })
-            .filter(ChunkMeshes::has_geometry);
+        let mut meshes = inputs.map(|(data, adjacent)| generate_chunk_mesh(data, adjacent, coord, regions));
+        carpets.push((coord, meshes.as_mut().and_then(|m| m.carpet.take())));
+        let meshes = meshes.filter(ChunkMeshes::has_geometry);
         drawn.push((coord, meshes.is_some()));
         if let Some(meshes) = meshes {
             let offset = (coord.0 - origin).as_vec3() * CHUNK_SIZE as f32;
@@ -99,6 +99,7 @@ pub(crate) fn mesh_group(
     RemeshedGroup {
         meshes: merge_chunk_meshes(parts),
         drawn,
+        carpets,
     }
 }
 
@@ -215,6 +216,7 @@ pub(crate) fn apply_remeshes(
     materials: bevy::ecs::system::Res<crate::material::TerrainMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut remeshing: Query<(Entity, &mut RemeshGroup, Has<BuiltGroup>)>,
+    mut carpets: Option<ResMut<crate::carpet::CarpetLoader>>,
 ) {
     for (entity, mut remesh, built) in &mut remeshing {
         let Some(mut remeshed) = futures::check_ready(&mut remesh.task) else {
@@ -239,6 +241,11 @@ pub(crate) fn apply_remeshes(
             &materials,
             &mut meshes,
         );
+        if let Some(carpets) = carpets.as_mut() {
+            for (chunk, ground) in remeshed.carpets {
+                carpets.replace(&mut commands, chunk, ground);
+            }
+        }
         for (chunk, drawn) in remeshed.drawn {
             let Some(chunk) = loader.chunk_entity(chunk) else {
                 continue;

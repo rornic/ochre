@@ -39,6 +39,18 @@ pub(super) fn mesh_blocks(
     grass_tint: &GrassTint,
     light: &impl Deref<Target = SkyLight>,
 ) -> ChunkMeshes {
+    mesh_blocks_with(real_source, cell_size, style, grass_tint, light, |_| None)
+}
+
+// `mesh_blocks`, with the carpet's ground read off the full-detail floor while it's still indexed.
+pub(super) fn mesh_blocks_with(
+    real_source: &impl BlockSource,
+    cell_size: i64,
+    style: MeshStyle,
+    grass_tint: &GrassTint,
+    light: &impl Deref<Target = SkyLight>,
+    carpet: impl FnOnce(&Floor) -> Option<super::carpet::CarpetGround>,
+) -> ChunkMeshes {
     let MeshStyle { textured, .. } = style;
     // tree logs are drawn by `mesh_trees`, so the rest of the mesher sees air where they are
     let faces = TreeFaces::new(real_source, style.tree_shapes);
@@ -417,6 +429,7 @@ pub(super) fn mesh_blocks(
         }
     }
 
+    let carpet = carpet(&floor).map(std::sync::Arc::new);
     let (floor, floor_drawn) = floor.into_parts();
     ChunkMeshes {
         floor,
@@ -425,6 +438,7 @@ pub(super) fn mesh_blocks(
         cutout: None,
         water: (!water.vertices.is_empty()).then(|| water.build_mesh()),
         spray: (!spray.vertices.is_empty()).then(|| spray.build_mesh()),
+        carpet,
     }
 }
 
@@ -610,11 +624,14 @@ pub(super) struct Tuft {
 
 // Flora as two crossed double-sided quads; v = 0 at the top so `foliage.wesl` sways tips; `scale` is blocks per unit.
 pub(super) fn push_tuft(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atlas_cell: f32, tint: Vec3, lit: f32) {
+    push_clump(buffers, tuft, scale, atlas_cell, tint * FLORA_ROOT_SHADE, tint, lit, 0.0);
+}
+
+// As `push_tuft`, tinted `root_tint` at the roots and `tip_tint` at the tips, its uvs' u moved on by `u_offset`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_clump(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atlas_cell: f32, root_tint: Vec3, tip_tint: Vec3, lit: f32, u_offset: f32) {
     let alpha = atlas_cell + flora_height_code(tuft.height * scale);
-    let (root, tip) = (
-        (tint * FLORA_ROOT_SHADE).extend(alpha).to_array(),
-        tint.extend(alpha).to_array(),
-    );
+    let (root, tip) = (root_tint.extend(alpha).to_array(), tip_tint.extend(alpha).to_array());
     let (sin, cos) = libm::sincosf(tuft.angle);
     for across in [Vec3::new(cos, 0.0, sin), Vec3::new(-sin, 0.0, cos)] {
         let ground = tuft.ground;
@@ -636,7 +653,7 @@ pub(super) fn push_tuft(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atla
         buffers.push_double_sided_quad(
             [top_a, bottom_a, top_b, bottom_b],
             [0.0, 1.0, 0.0],
-            [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]],
+            [[u_offset, 0.0], [u_offset, 1.0], [u_offset + 1.0, 0.0], [u_offset + 1.0, 1.0]],
             [tip, root, tip, root],
             [lit; 4],
         );

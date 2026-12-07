@@ -1,7 +1,7 @@
 // Leaves and ground flora swaying in the wind, shared by ChunkMaterial's main and shadow
 // passes so they keep to their shadows.
 
-import super::curvature::{eye, sway_kept};
+import super::curvature::{eye, parting, partings, sway_kept};
 
 // How far, in blocks, leaves sway: little enough that they never pull far from their twigs.
 const SWAY: f32 = 0.08;
@@ -80,6 +80,46 @@ fn flora_shrink(world: vec3<f32>, height: f32) -> f32 {
     return smoothstep(start, gone, distance(world, eye()));
 }
 
+// A grass carpet's clump carries the distance it shrinks away at in its uvs' u, from 2 up (`carpet::fade_code`),
+// in steps of this many blocks, so a meadow thins clump by clump with distance rather than all shrinking at once.
+const CARPET_FADE_STEP: f32 = 1.2698413;
+// Over how many blocks before its fade a clump shrinks into its root.
+const CARPET_FADE_BAND: f32 = 4.0;
+
+// How far a pressed clump's tip leans away and drops, as shares of its height.
+const PART_LEAN: f32 = 0.75;
+const PART_FLATTEN: f32 = 0.55;
+
+// How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader.
+fn parted(world: vec3<f32>, bend: f32, height: f32) -> vec3<f32> {
+    var push = vec2<f32>(0.0);
+    var flattened = 0.0;
+    for (var i = 0u; i < partings(); i++) {
+        let p = parting(i);
+        let away = world.xz - p.xy;
+        let d = length(away);
+        let press = p.w * (1.0 - smoothstep(p.z * 0.4, p.z, d));
+        if press > 0.0 {
+            push += away / max(d, 0.05) * press;
+            flattened = max(flattened, press);
+        }
+    }
+    push /= max(length(push), 1.0);
+    return vec3<f32>(push.x * PART_LEAN, -flattened * PART_FLATTEN, push.y * PART_LEAN) * bend * height;
+}
+
+fn is_carpet(uv: vec2<f32>) -> bool {
+    return uv.x > 1.5;
+}
+
+// A card's own uv, 0..1, with a carpet clump's fade taken off.
+fn card_uv(uv: vec2<f32>) -> vec2<f32> {
+    if is_carpet(uv) {
+        return vec2<f32>(uv.x - 2.0 * floor(uv.x * 0.5), uv.y);
+    }
+    return uv;
+}
+
 // Where a vertex at `world` sways to by `time`. It depends on nothing but where the vertex
 // is, so corners shared by neighbouring leaves move together and leave no cracks. Coarse LOD
 // cells, whose faces span many blocks, stay still: their corners would drift apart and tear.
@@ -89,7 +129,13 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
     let bend = 1.0 - clamp(uv.y, 0.0, 1.0);
     var shrink = 0.0;
     var at = world;
-    if is_flora(vertex_alpha) {
+    if is_carpet(uv) {
+        let fade = (floor(uv.x * 0.5) - 1.0) * CARPET_FADE_STEP;
+        let height = flora_height(vertex_alpha);
+        shrink = smoothstep(fade - CARPET_FADE_BAND, fade, distance(world, eye()));
+        at.y -= shrink * bend * height;
+        at += parted(world, bend, height) * (1.0 - shrink);
+    } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
         let height = flora_height(vertex_alpha);
         shrink = flora_shrink(world, height);

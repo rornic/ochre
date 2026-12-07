@@ -1,4 +1,7 @@
 use crate::chunk::CHUNK_SIZE;
+use crate::grass::{grass_in, Country, Place};
+use super::flora::drift_flower;
+use super::mesh::hash01;
 use crate::lod::FloraFade;
 use bevy::asset::RenderAssetUsages;
 use bevy::math::{IVec3, Vec3};
@@ -301,6 +304,8 @@ pub struct ChunkMeshes {
     pub floor: Vec<[Vec3; 3]>,
     /// In step with `floor`, the blocks its corners are drawn from, see `crate::floor::Drawn`.
     pub floor_drawn: Vec<crate::floor::Drawn>,
+    /// What a full-detail chunk's grass carpet stands on, built into a mesh only near the camera, see `crate::carpet`.
+    pub carpet: Option<std::sync::Arc<super::CarpetGround>>,
 }
 
 impl ChunkMeshes {
@@ -389,6 +394,9 @@ pub(super) struct GrassTint {
     pub(super) scale: f32,
     // where the local origin is in blocks, block centres on whole numbers, which `origin` rounds down
     local_origin: Vec3,
+    seed: u32,
+    // the carpet's country and the temperature at the same samples, for the meadow the ground carries past it
+    countries: Vec<(Country, f32)>,
 }
 
 impl GrassTint {
@@ -420,6 +428,16 @@ impl GrassTint {
             // the tundra reads 0.04 to 0.15 and a taiga 0.11 to 0.25, a forest 0.26 and up
             cold: climates.iter().map(|c| 1.0 - smoothstep(OXBLOOD_FULL_BELOW, OXBLOOD_NONE_ABOVE, c.temperature)).collect(),
             brown: climates.iter().map(|c| 1.0 - smoothstep(BROWN_FULL_BELOW, BROWN_NONE_ABOVE, c.temperature)).collect(),
+            countries: (0..side * side)
+                .map(|i| {
+                    let world = world_at(i);
+                    let (x, z) = (world.x as f64, world.z as f64);
+                    let biome = noise.biomes().name(noise.biome(x, z));
+                    let temperature = climates[i].temperature;
+                    (Country::of(&Place { biome, shaded: false, temperature, exposure: 0.5, wet: 0.0 }), temperature)
+                })
+                .collect(),
+            seed: noise.seed(),
             origin: origin.floor().as_ivec3(),
             scale,
             local_origin: origin,
@@ -529,9 +547,49 @@ impl GrassTint {
         grid_blend(&self.corners, |a, b, t| a.lerp(b, t), local)
     }
 
+    // Grass ground's `tint` at `local` as it carries the carpet: darker and richer in long grass, flecked in flower drifts.
+    pub(super) fn meadow(&self, tint: Vec3, local: Vec3) -> Vec3 {
+        let keep = 1.0 - smoothstep(MEADOW_CELL.0, MEADOW_CELL.1, self.scale);
+        if keep <= 0.0 {
+            return tint;
+        }
+        let world = local * self.scale + self.local_origin;
+        let side = self.countries.len().isqrt();
+        let nearest = |t: f32| ((t + 0.5) / CHUNK_SIZE as f32 * (side - 1) as f32).round().clamp(0.0, (side - 1) as f32) as usize;
+        let (country, temperature) = self.countries[nearest(local.z) * side + nearest(local.x)];
+        let grass = grass_in(self.seed, world.x as f64, world.z as f64, country, temperature, 0.5, 0.0);
+        let tint = tint * Vec3::ONE.lerp(LONG_GROUND, smoothstep(LONG_WASH.0, LONG_WASH.1, grass.height) * keep);
+        let block = world.round().as_ivec3();
+        match drift_flower(self.seed, block.x as i64, block.z as i64, country) {
+            Some((flower, thick)) => tint.lerp(flower_colour(flower), FLECK * thick * keep * hash01(block, FLECK_SALT)),
+            None => tint,
+        }
+    }
+
     // What light is multiplied by at `local` for the lie of the land: hollows and valley floors are darker.
+    // How deep in a hollow `local` lies, 0 on open ground to 1 in the deepest, see `shade_at`.
+    pub(super) fn hollow_at(&self, local: Vec3) -> f32 {
+        (1.0 - self.shade_at(local)) / MACRO_AO
+    }
+
     pub(super) fn shade_at(&self, local: Vec3) -> f32 {
         self.across(&self.shade, local)
+    }
+}
+
+// Long grass's ground is multiplied by `LONG_GROUND` over these heights, and cells this wide and wider carry no meadow.
+const LONG_WASH: (f32, f32) = (0.5, 1.0);
+const LONG_GROUND: Vec3 = Vec3::new(0.86, 0.93, 0.8);
+const MEADOW_CELL: (f32, f32) = (4.0, 16.0);
+// needs feel check: how far a flower drift's ground goes to its flower's colour at the most, block by block
+const FLECK: f32 = 0.25;
+const FLECK_SALT: u32 = 0xF1EC_0001;
+
+fn flower_colour(flower: BlockType) -> Vec3 {
+    match flower {
+        BlockType::Poppy => Vec3::new(0.72, 0.13, 0.11),
+        BlockType::Dandelion => Vec3::new(0.95, 0.78, 0.18),
+        _ => Vec3::new(0.73, 0.63, 0.76),
     }
 }
 
@@ -662,6 +720,8 @@ mod russet_tests {
             origin: IVec3::new(1000, 0, -2000),
             scale: 1.0,
             local_origin: Vec3::new(1000.0, 0.0, -2000.0),
+            seed: 1,
+            countries: vec![(Country::Meadow, 0.6); 4],
         }
     }
 
@@ -677,6 +737,8 @@ mod russet_tests {
             origin: IVec3::new(1000, 0, -2000),
             scale: 1.0,
             local_origin: Vec3::new(1000.0, 0.0, -2000.0),
+            seed: 1,
+            countries: vec![(Country::Meadow, temperature); 4],
         };
         for (temperatures, humidities, over) in [
             (&[0.03, 0.06, 0.08, 0.10, 0.12][..], &[0.0, 0.1, 0.2, 0.4, 0.6][..], OVER_COLD),

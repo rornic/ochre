@@ -125,7 +125,7 @@ fn colour(source: &impl BlockSource, grass_tint: &GrassTint, block: BlockType, t
     let tint = if !tile.tinted() {
         grass_tint.weathered_at(block, position)
     } else if block == BlockType::Grass {
-        grass_tint.ground_at(position)
+        grass_tint.meadow(grass_tint.ground_at(position), position)
     } else {
         grass_tint.at(position)
     };

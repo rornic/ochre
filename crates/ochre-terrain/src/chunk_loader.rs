@@ -225,6 +225,7 @@ pub(crate) fn load_chunks(
     world: Res<World>,
     mut chunks_query: Query<(Entity, &Chunk, &mut GenerateChunkMesh)>,
     mut chunk_loader: ResMut<ChunkLoader>,
+    mut carpets: Option<ResMut<crate::carpet::CarpetLoader>>,
 ) {
     let task_pool = AsyncComputeTaskPool::get();
     let start = Instant::now();
@@ -232,7 +233,10 @@ pub(crate) fn load_chunks(
     for (entity, chunk, mut meshing) in &mut chunks_query {
         match &mut meshing.task {
             Some(task) => {
-                if let Some(meshes) = futures::check_ready(task) {
+                if let Some(mut meshes) = futures::check_ready(task) {
+                    if let Some(carpets) = carpets.as_mut() {
+                        carpets.replace(&mut commands, chunk.coord, meshes.carpet.take());
+                    }
                     let key = LodKey::containing(chunk.coord, 1);
                     let mut chunk_entity = commands.entity(entity);
                     chunk_entity.remove::<GenerateChunkMesh>();
@@ -282,6 +286,7 @@ pub(crate) fn unload_chunks(
     chunks_query: Query<(Entity, &Chunk), (Without<GenerateChunkData>, Without<GenerateChunkMesh>)>,
     lods: Res<LodLoader>,
     pending_lods: Query<(), With<GenerateLodMesh>>,
+    mut carpets: Option<ResMut<crate::carpet::CarpetLoader>>,
 ) {
     let loader = &mut *chunk_loader;
     let reach = (loader.render_distance + NEIGHBOR_DATA_PADDING) as f32;
@@ -294,6 +299,9 @@ pub(crate) fn unload_chunks(
             loader.chunk_to_entity.remove(&chunk.coord);
             loader.held.remove(&chunk.coord);
             world.clear_chunk(chunk.coord);
+            if let Some(carpets) = carpets.as_mut() {
+                carpets.remove(&mut commands, chunk.coord);
+            }
             unloaded.insert(LodKey::containing(chunk.coord, 1));
         }
     }

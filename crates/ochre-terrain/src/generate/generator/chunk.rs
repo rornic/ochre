@@ -1,6 +1,7 @@
 use super::buffers::{ChunkMeshes, GrassTint, MeshStyle};
+use super::carpet::carpet_ground;
 use super::flora::{flora_at, steppe_bare};
-use super::mesh::mesh_blocks;
+use super::mesh::mesh_blocks_with;
 use super::source::{BlockSource, ChunkNeighbourhood};
 use super::terrain::{
     block_gradient, column_block, cut_cliff, face_slope, ground_top, rocked, soil_depth,
@@ -8,6 +9,7 @@ use super::terrain::{
 };
 use crate::chunk::ChunkCoordinate;
 use crate::chunk::ChunkData;
+use crate::grass::Cover;
 use crate::chunk::CHUNK_SIZE;
 use crate::generate::light::SkyLight;
 use crate::generate::light::MAX_LIGHT;
@@ -310,8 +312,12 @@ pub fn generate_chunk_with(
             if chunk_data.get_block_at(coord) != BlockType::Air {
                 continue;
             }
-            if let Some(plant) = plant_at(&columns, biomes, seed, &trees, (origin.x, origin.z), (x, z)) {
-                chunk_data.set_block_at(coord, plant);
+            if let Some(cover) = plant_at(&columns, biomes, seed, &trees, (origin.x, origin.z), (x, z)) {
+                // shrubs stay blocks; the rest grows in the carpet
+                if cover.accent == Some(BlockType::Shrub) {
+                    chunk_data.set_block_at(coord, BlockType::Shrub);
+                }
+                chunk_data.cover.push((coord, Cover { accent: cover.accent.filter(|&a| a != BlockType::Shrub), ..cover }));
             }
         }
     }
@@ -319,7 +325,7 @@ pub fn generate_chunk_with(
     chunk_data
 }
 
-// The plant on the grass atop column (x, z) of `columns` (first at `origin`), if any; `trees` may shade it.
+// What grows on the grass atop column (x, z) of `columns` (first at `origin`), if it's open grass; `trees` may shade it.
 pub(super) fn plant_at(
     columns: &ChunkColumns,
     biomes: &Biomes,
@@ -327,7 +333,7 @@ pub(super) fn plant_at(
     trees: &[Tree],
     origin: (i64, i64),
     (x, z): (i64, i64),
-) -> Option<BlockType> {
+) -> Option<Cover> {
     if columns.rocky(x, z) || cliff_reach_boosted(columns.gradient(x, z), columns.cliff_boost(x, z)) > 0.0 {
         return None;
     }
@@ -342,7 +348,10 @@ pub(super) fn plant_at(
     // ferns grow on the forest floor, and in the shade of a lone tree's crown
     let shaded = matches!(biomes.name(biome), Some("forest" | "jungle"))
         || trees.iter().any(|tree| tree.shades(world_x as f64 + 0.5, world_z as f64 + 0.5));
-    flora_at(seed, world_x, world_z, shaded, temperature, biomes.name(biome), columns.exposure(x, z))
+    Some(Cover {
+        accent: flora_at(seed, world_x, world_z, shaded, temperature, biomes.name(biome), columns.exposure(x, z)),
+        shaded,
+    })
 }
 
 // Blocks from fresh water within which ground's cliffs are cut but not built up.
@@ -406,7 +415,8 @@ pub fn generate_chunk_mesh_with(
         }
         light
     });
-    mesh_blocks(
+    let origin = tint.origin;
+    mesh_blocks_with(
         &source,
         1,
         MeshStyle {
@@ -417,6 +427,7 @@ pub fn generate_chunk_mesh_with(
         },
         &tint,
         &light,
+        |floor| if chunk.cover.is_empty() { None } else { carpet_ground(&chunk, origin, &source, &light, floor) },
     )
 }
 

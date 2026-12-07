@@ -4281,9 +4281,9 @@ fn test_trunks_far_into_the_negative_world_are_not_read_by_the_shader_as_sculpte
     assert!(bark.iter().all(|&u| u > -512.0), "bark at uv.x {}", bark.iter().cloned().fold(f32::MAX, f32::min));
 }
 
-// A level-1 node draws full detail's own plants, and of them only the tufts that outlast `FloraFade::mid`.
+// A level-1 node draws full detail's own shrubs, the only plants left blocks, which outlast `FloraFade::mid`.
 #[test]
-fn level_one_draws_the_tall_plants_full_detail_grows() {
+fn level_one_draws_the_shrubs_full_detail_grows() {
     let regions = test_regions();
     let fade = crate::lod::LodLayout::new(16, 1024, 2).with_full_detail_distance(12).flora_fade();
     let (mut plants, mut agree) = (0, 0);
@@ -4317,7 +4317,7 @@ fn level_one_draws_the_tall_plants_full_detail_grows() {
             }
         }
     }
-    assert!(plants > 500 && flora_vertices > 0, "{plants} plants, {flora_vertices} flora vertices");
+    assert!(plants > 100 && flora_vertices > 0, "{plants} plants, {flora_vertices} flora vertices");
     // a low bough full detail plants over the ground is the one difference, see `far_plants`
     assert!(agree * 100 >= plants * 98, "{agree} of {plants} plants agree with full detail");
     assert!(shrubs > 0 && short_shrubs * 50 <= shrubs, "{short_shrubs} of {shrubs} shrub vertices are under a roof");

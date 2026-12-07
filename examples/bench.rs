@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use bevy::math::I64Vec3;
 use ochre_base::terrain_source::TerrainSource;
 use ochre_terrain::chunk::{ChunkCoordinate, ChunkData, CHUNK_SIZE};
-use ochre_terrain::generate::generator::{generate_chunk, generate_chunk_mesh_with, generate_lod_mesh};
+use ochre_terrain::generate::generator::{carpet_mesh, generate_chunk, generate_chunk_mesh_with, generate_lod_mesh};
 use ochre_terrain::generate::region_store::RegionStore;
 use ochre_terrain::lod::LodKey;
 use ochre_world::worldmap::{WorldConfig, WorldTerrain};
@@ -111,9 +111,11 @@ fn chunks(regions: &Arc<RegionStore>, spawn: I64Vec3) {
     let tree_shapes = std::env::var("BENCH_CUBES").is_err();
     let mut best = Duration::MAX;
     let mut vertices = 0;
+    let mut grounds = Vec::new();
     for _ in 0..3 {
         let start = Instant::now();
         vertices = 0;
+        grounds.clear();
         for &c in &meshed {
             let neighbours = c
                 .neighbors_26()
@@ -123,6 +125,7 @@ fn chunks(regions: &Arc<RegionStore>, spawn: I64Vec3) {
             let meshes =
                 generate_chunk_mesh_with(data[&c].clone(), neighbours, c, regions, tree_shapes);
             vertices += meshes.opaque.count_vertices();
+            grounds.extend(meshes.carpet);
         }
         best = best.min(start.elapsed());
     }
@@ -131,6 +134,14 @@ fn chunks(regions: &Arc<RegionStore>, spawn: I64Vec3) {
         "mesh chunks",
         meshed.len()
     );
+    // every grass carpet here, though a game builds only those near the camera
+    let mut best = Duration::MAX;
+    for _ in 0..3 {
+        let start = Instant::now();
+        vertices = grounds.iter().filter_map(|g| carpet_mesh(g, regions.terrain(), &[])).map(|m| m.count_vertices()).sum();
+        best = best.min(start.elapsed());
+    }
+    println!("{:>16}: {best:>8.1?} best of 3, {} chunks, {vertices} vertices", "carpets", grounds.len());
 }
 
 // Best of 3 per level, after a first pass that fills the regions and column grids neighbouring nodes share.

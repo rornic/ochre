@@ -1,4 +1,5 @@
 use crate::generate::trees::hash;
+use crate::grass::Country;
 use ochre_base::block::BlockType;
 use ochre_base::math::smoothstep_f64 as smoothstep;
 use ochre_base::noise::{fbm, perlin};
@@ -145,6 +146,22 @@ fn steppe_thickness(seed: u32, x: i64, z: i64, exposure: f32) -> f64 {
 pub(super) fn steppe_bare(seed: u32, x: i64, z: i64, exposure: f32) -> bool {
     let n = perlin(seed ^ STEPPE_BARE_SALT, x as f64 / STEPPE_BARE, z as f64 / STEPPE_BARE) * 0.5 + 0.5;
     n > STEPPE_BARE_FROM + 0.6 * (1.0 - exposure as f64)
+}
+
+/// The flower of the drift over (x, z) in `country`, and how thick it grows there, 0..1 of a drift's thickest.
+pub(super) fn drift_flower(seed: u32, x: i64, z: i64, country: Country) -> Option<(BlockType, f32)> {
+    let drift = hash(seed as u64 ^ DRIFT_SALT, x.div_euclid(DRIFT), z.div_euclid(DRIFT));
+    let in_drift = unit(drift);
+    let share = if country == Country::Steppe { DRIFT_SHARE * STEPPE_FLOWERS.0 } else { DRIFT_SHARE };
+    if in_drift >= share || matches!(country, Country::Tundra | Country::Savanna) {
+        return None;
+    }
+    let flower = match country {
+        Country::Steppe => BlockType::SteppeFlower,
+        _ if drift & 1 == 0 => BlockType::Poppy,
+        _ => BlockType::Dandelion,
+    };
+    Some((flower, (1.0 - in_drift / share) as f32))
 }
 
 /// The plant on the grass at (x, z), if any: shrubs, heath, grasses, ferns (shade), flower drifts; thin in the cold.
