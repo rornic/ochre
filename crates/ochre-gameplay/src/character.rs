@@ -82,7 +82,7 @@ fn about_x(angle: f32) -> Quat {
 pub struct StepEvents {
     // how far a step up lifted the body, else zero
     pub rose: f32,
-    // how fast it was falling on the step it landed, else zero
+    // how hard it landed, else zero: its fall speed, with any speed across beyond what its own legs carry (a slide's) counted too
     pub landed: f32,
     // where it pushed off on the step it jumped
     pub jumped: Option<Vec3>,
@@ -423,8 +423,11 @@ fn walk(
     let fall = -state.velocity.y;
     let was_grounded = state.grounded;
     state.grounded = hit.y && state.velocity.y < 0.0;
-    if state.grounded && !was_grounded && !swimming && !wading && fall >= LAND_MIN_SPEED {
-        events.landed = fall;
+    // the ground takes the speed across that the body's own walk doesn't carry, as the grip drops it next step
+    let slid = Vec2::new(state.velocity.x - wanted.x, state.velocity.z - wanted.z).length();
+    let force = fall.max(0.0).hypot(slid);
+    if state.grounded && !was_grounded && !swimming && !wading && force >= LAND_MIN_SPEED {
+        events.landed = force;
     }
     if hit.y {
         state.velocity.y = 0.0;
