@@ -33,7 +33,11 @@ const DRIFT_DENSITY: f64 = 0.3;
 const GRASS_DENSITY: f64 = 0.3;
 const FOREST_GRASS_DENSITY: f64 = 0.12;
 // How much of the forest floor, and the ground under a lone tree's crown, is ferns.
-const FERN_DENSITY: f64 = 0.25;
+const FERN_DENSITY: f64 = 0.18;
+// Ferns gather in clumps and drifts this wide, in blocks, with bare grass between, and a drift's thickest is this many times the mean.
+const FERN_DRIFT: f64 = 8.0;
+const FERN_DRIFT_PEAK: f64 = 2.2;
+const FERN_DRIFT_SALT: u32 = 0xFE2D_F7A1;
 // How much of the grass is short tufts, in the open and in the shade, and wild grass gone to seed; the rest is tall.
 const SHORT_SHARE: f64 = 0.45;
 const SHADED_SHORT_SHARE: f64 = 0.65;
@@ -130,6 +134,11 @@ pub(super) fn understory(biome: Option<&str>) -> f64 {
     }
 }
 
+// How thick ferns grow at (x, z) against the mean, 0 in the grass between drifts.
+fn fern_drift(seed: u32, x: i64, z: i64) -> f64 {
+    FERN_DRIFT_PEAK * smoothstep(-0.05, 0.3, fbm(seed ^ FERN_DRIFT_SALT, x as f64, z as f64, FERN_DRIFT, 2))
+}
+
 fn unit(h: u64) -> f64 {
     (h >> 11) as f64 / (1u64 << 53) as f64
 }
@@ -210,7 +219,7 @@ pub(super) fn flora_at(
     };
     // a jungle's clearings are ferned as well as its shade, since no ground of it is bare
     let ferns = if shaded || biome == Some("jungle") {
-        FERN_DENSITY * understory
+        FERN_DENSITY * understory * fern_drift(seed as u32, x, z)
     } else {
         0.0
     };
