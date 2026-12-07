@@ -101,6 +101,14 @@ pub trait MovementEnvironment {
     fn walkable(&self, _at: Vec3) -> f32 {
         GROUND_FACING
     }
+    /// How much of its speed into a face too steep to stand on at `at` the face takes: 1 all of it, so a body landing on it keeps only what runs along it (the default), 0 none, so it is turned along the face and keeps its whole speed; between mixes the two.
+    fn slide_impact(&self, _at: Vec3) -> f32 {
+        1.0
+    }
+    /// The share of its speed a body sliding down a face too steep to stand on at `at` loses each second to the face: none by default, so a slide gains speed under gravity as a fall does; loose ground can hold one back.
+    fn slide_friction(&self, _at: Vec3) -> f32 {
+        0.0
+    }
     /// The way and speed, in blocks a second across, that water at `at` carries a body: a river's current; none by default.
     fn current(&self, _at: Vec3) -> Vec2 {
         Vec2::ZERO
@@ -387,7 +395,18 @@ fn walk(
         // on a face too steep to stand on nothing into it is kept, so gravity carries the body down it
         let into_slope = state.velocity.dot(moved.slope);
         if into_slope < 0.0 {
+            let speed = state.velocity.length();
             state.velocity -= moved.slope * into_slope;
+            let impact = env.slide_impact(moved.feet);
+            if impact < 1.0 {
+                // turned along the face, it keeps the share of its speed the face doesn't take
+                let kept = state.velocity.length();
+                state.velocity = state.velocity.normalize_or_zero() * (kept + (speed - kept) * (1.0 - impact));
+            }
+            let friction = env.slide_friction(moved.feet);
+            if friction > 0.0 {
+                state.velocity *= (1.0 - friction * dt).max(0.0);
+            }
         }
         (moved.feet + BLOCK_CORNER, hit)
     };
@@ -707,6 +726,63 @@ mod tests {
     fn slides_down_a_steep_slope_onto_level_ground() {
         let (state, at, _) = run_on(&ramp(1.4), Vec3::new(8.0, 2.0 + 4.0 * 1.4, 8.0), &MovementInput::default(), 3.0);
         assert!(at.x < 4.6 && (at.y - 2.0).abs() < 0.05 && state.grounded, "at {at}");
+    }
+
+    // The test world with every steep face taking `.0` of the speed into it and `.1` of a slide's a second.
+    struct Slick<'a>(WorldEnvironment<'a>, f32, f32);
+
+    impl MovementEnvironment for Slick<'_> {
+        fn block(&self, at: I64Vec3) -> BlockType {
+            self.0.block(at)
+        }
+        fn generated(&self, at: I64Vec3) -> bool {
+            self.0.generated(at)
+        }
+        fn triangles(&self, min: Vec3, max: Vec3) -> Vec<[Vec3; 3]> {
+            self.0.triangles(min, max)
+        }
+        fn ground(&self, at: Vec3, below: f32, above: f32, up: f32) -> Option<f32> {
+            self.0.ground(at, below, above, up)
+        }
+        fn slide_impact(&self, _: Vec3) -> f32 {
+            self.1
+        }
+        fn slide_friction(&self, _: Vec3) -> f32 {
+            self.2
+        }
+    }
+
+    // How hard a body from `from` lands on the level at x < 4 after sliding down `floor` with each face taking `impact` and `friction`.
+    fn lands_from(floor: &Floor, from: Vec3, impact: f32, friction: f32) -> f32 {
+        let world = flat_world();
+        let env = Slick(WorldEnvironment::new(&world, [(LodKey { level: 1, coord: I64Vec3::ZERO }, Vec3::ZERO, floor)]), impact, friction);
+        let (mut state, mut at) = (CharacterState::new(Movement::Walk), from);
+        let mut hardest = 0.0f32;
+        for _ in 0..600 {
+            hardest = hardest.max(step_character(&mut state, &mut at, &MovementInput::default(), &env, DT).landed);
+        }
+        assert!(state.grounded && at.x < 4.6, "stopped at {at}");
+        hardest
+    }
+
+    #[test]
+    fn a_fall_onto_a_steep_face_keeps_the_speed_the_face_does_not_take() {
+        // dropped 6 blocks onto a face of 1.3 a block, which faces up 0.61: a body that keeps only what runs along it lands slow
+        let floor = ramp(1.3);
+        let from = Vec3::new(8.0, 13.5, 8.0);
+        let (taken, kept) = (lands_from(&floor, from, 1.0, 0.0), lands_from(&floor, from, 0.0, 0.0));
+        assert!(kept > taken + 2.0, "taken {taken}, kept {kept}");
+        let half = lands_from(&floor, from, 0.5, 0.0);
+        assert!(half > taken && half < kept, "half taken landed at {half}");
+    }
+
+    #[test]
+    fn friction_holds_a_slide_back_and_none_leaves_it_gaining_speed() {
+        // 11 blocks down a face of 2 a block
+        let floor = ramp(2.0);
+        let from = Vec3::new(9.5, 13.0, 8.0);
+        let (free, held) = (lands_from(&floor, from, 1.0, 0.0), lands_from(&floor, from, 1.0, 3.0));
+        assert!(free > 22.0 && held < free - 8.0, "free {free}, held {held}");
     }
 
     #[test]
