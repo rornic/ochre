@@ -32,12 +32,14 @@ const DROP_MARGIN: f32 = 2.0 * CHUNK_SIZE as f32;
 // Most carpets building at once, so a teleport doesn't hold up the chunks' own meshing.
 const MOST_TASKS: usize = 8;
 // How long a pressed patch takes to spring back once nothing presses it, in seconds.
-const SPRING: f32 = 1.6;
+const SPRING: f32 = 2.4;
 // How far a body moves, as a share of its radius, before it presses a fresh patch and leaves the last to spring back.
-const PRESS_STEP: f32 = 0.5;
+const PRESS_STEP: f32 = 0.8;
+// How far the grass leans from a body, as a multiple of the body's radius, so it parts well clear of the feet.
+const PART_REACH: f32 = 2.2;
 
 /// Bodies the carpet bends away from, set by the game each frame: where each stands and its radius in blocks.
-/// The carpet springs back over a second or two once they've passed; only the nearest few dozen are kept.
+/// The carpet springs back over a couple of seconds once they've passed, leaving a trail; only the nearest few dozen are kept.
 #[derive(Resource, Default)]
 pub struct CarpetBodies(pub Vec<(Vec3, f32)>);
 
@@ -101,13 +103,22 @@ pub(crate) fn part_carpet(
     time: Res<Time>,
 ) {
     let now = time.elapsed_secs();
-    press(&mut presses.0, bodies.as_deref().map_or(&[][..], |b| &b.0), now);
+    let bodies = bodies.as_deref().map_or(&[][..], |b| &b.0);
+    let live = &bodies[..bodies.len().min(PARTINGS / 2)];
+    press(&mut presses.0, live, now);
     let Some(mut curvature) = curvature else { return };
-    for (i, &(at, radius, when)) in presses.0.iter().enumerate() {
+    // each body presses at exactly where it is drawn, so the lean follows it between the trail's patches
+    let held = live.iter().map(|&(at, radius)| (Vec2::new(at.x, at.z), radius, 1.0));
+    let trail = presses.0.iter().map(|&(at, radius, when)| {
         let strength = 1.0 - ((now - when) / SPRING).clamp(0.0, 1.0);
-        curvature.parting[i * 4..i * 4 + 4].copy_from_slice(&[at.x, at.y, radius, strength * strength * (3.0 - 2.0 * strength)]);
+        (at, radius, strength * strength * (3.0 - 2.0 * strength))
+    });
+    let mut used = 0;
+    for (i, (at, radius, strength)) in held.chain(trail).take(PARTINGS).enumerate() {
+        curvature.parting[i * 4..i * 4 + 4].copy_from_slice(&[at.x, at.y, radius * PART_REACH, strength]);
+        used = i + 1;
     }
-    curvature.sway[1] = presses.0.len() as f32;
+    curvature.sway[1] = used as f32;
 }
 
 // Each body presses where it stands, refreshing a patch it hasn't left; patches sprung back go, the oldest first when full.
@@ -120,9 +131,10 @@ fn press(presses: &mut Vec<(Vec2, f32, f32)>, bodies: &[(Vec3, f32)], now: f32) 
             None => presses.push((at, radius, now)),
         }
     }
-    if presses.len() > PARTINGS {
+    // the other half of the slots is for the bodies themselves
+    if presses.len() > PARTINGS / 2 {
         presses.sort_by(|a, b| b.2.total_cmp(&a.2));
-        presses.truncate(PARTINGS);
+        presses.truncate(PARTINGS / 2);
     }
 }
 
@@ -246,6 +258,6 @@ mod tests {
         assert!(presses.is_empty(), "both have sprung back");
         let crowd: Vec<(Vec3, f32)> = (0..PARTINGS + 10).map(|i| (Vec3::new(i as f32 * 5.0, 0.0, 0.0), 1.0)).collect();
         press(&mut presses, &crowd, 2.0);
-        assert_eq!(PARTINGS, presses.len());
+        assert_eq!(PARTINGS / 2, presses.len());
     }
 }

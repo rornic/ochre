@@ -27,7 +27,7 @@ struct Bends {
     // fog over the low ground, see `fog_layer`
     fog_layers: array<vec4<f32>, 5>,
     // where the grass carpet is pressed aside: x, z, radius, strength; `sway.y` of them in use, see `carpet::part_carpet`
-    parting: array<vec4<f32>, 64>,
+    parting: array<vec4<f32>, 128>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> curvature: Bends;
