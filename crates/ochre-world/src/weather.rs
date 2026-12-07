@@ -676,6 +676,10 @@ const BOLT_SECONDS: f32 = 0.3;
 // Lightning is seen in thunderstorms this far off, in blocks, and heard only from the nearer ones.
 const FAR_STRIKE_REACH: f32 = 28_000.0;
 const FAR_THUNDER_HEARD: f32 = 12_000.0;
+// At most this many claps sound at once: a nearer or louder one takes the place of the quietest, so a far storm's claps don't stack into a steady roar.
+const MAX_THUNDER: usize = 3;
+// A clap fades as this power of its distance past `STRIKE_DISTANCE.1`.
+const THUNDER_FALLOFF: f32 = 0.75;
 // A strike lights the sky this far off, in blocks, at full strength within the near range.
 const FLASH_REACH: f32 = 2_500.0;
 // Strikes are decided a slot of game seconds at a time, from seed and storms alone, so every client agrees.
@@ -695,6 +699,9 @@ const MAX_STRIKE_PACE: f64 = 8.0;
 struct Bolt {
     age: f32,
 }
+
+#[derive(Component)]
+struct ThunderHeard(f32);
 
 #[derive(Component)]
 struct ThunderDue {
@@ -794,6 +801,7 @@ fn strike_lightning(
     mut thunders: ResMut<Assets<Thunder>>,
     mut bolts: Query<(Entity, &mut Bolt, &mut Visibility)>,
     mut due: Query<(Entity, &mut ThunderDue)>,
+    heard: Query<(Entity, &ThunderHeard)>,
     mut strikes: Local<Strikes>,
 ) {
     let dt = time.delta_secs();
@@ -809,19 +817,31 @@ fn strike_lightning(
             commands.entity(entity).despawn();
         }
     }
+    let mut sounding: Vec<(Entity, f32)> = heard.iter().map(|(entity, volume)| (entity, volume.0)).collect();
     for (entity, mut thunder) in &mut due {
         thunder.in_seconds -= dt;
         if thunder.in_seconds <= 0.0 {
             commands.entity(entity).despawn();
             // far off, only a quiet rumble
-            let volume = (STRIKE_DISTANCE.1 / thunder.distance).sqrt().min(1.0) * AMBIENCE_TRIM;
-            commands.spawn((
-                AudioPlayer(thunders.add(Thunder {
-                    distance: thunder.distance,
-                    seed: thunder.seed,
-                })),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume)),
-            ));
+            let volume = ops::powf((STRIKE_DISTANCE.1 / thunder.distance).min(1.0), THUNDER_FALLOFF) * AMBIENCE_TRIM;
+            if sounding.len() >= MAX_THUNDER {
+                let quietest = (0..sounding.len()).min_by(|&a, &b| sounding[a].1.total_cmp(&sounding[b].1)).unwrap();
+                if sounding[quietest].1 >= volume {
+                    continue;
+                }
+                commands.entity(sounding.swap_remove(quietest).0).despawn();
+            }
+            let player = commands
+                .spawn((
+                    ThunderHeard(volume),
+                    AudioPlayer(thunders.add(Thunder {
+                        distance: thunder.distance,
+                        seed: thunder.seed,
+                    })),
+                    PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume)),
+                ))
+                .id();
+            sounding.push((player, volume));
         }
     }
 
