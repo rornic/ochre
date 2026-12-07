@@ -276,7 +276,7 @@ pub(super) fn mesh_opaque_greedy(
                 // leaves share grass's tint, over a darker texture
                 let tint = if tile.tinted() {
                     let ground = if cell.block == BlockType::Grass {
-                        grass_tint.ground_at(position)
+                        grass_tint.meadow(grass_tint.ground_at(position), position)
                     } else {
                         grass_tint.at(position)
                     };

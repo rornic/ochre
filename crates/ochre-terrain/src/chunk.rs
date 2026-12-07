@@ -74,6 +74,8 @@ pub struct ChunkData {
     pub trees: TreeTints,
     // flowing water's level by `linear_index`, see `flow`: water without one is still
     flow: BTreeMap<u16, u8>,
+    /// Open grass ground's carpet, each the air cell over the ground and what grows there, see `crate::grass`.
+    pub cover: Vec<(U16Vec3, crate::grass::Cover)>,
 }
 
 pub const CHUNK_SIZE: u16 = 16;
@@ -107,6 +109,7 @@ impl Default for ChunkData {
             }],
             trees: TreeTints::default(),
             flow: BTreeMap::new(),
+            cover: Vec::new(),
         }
     }
 }
@@ -126,6 +129,7 @@ impl ChunkData {
             runs,
             trees: TreeTints::default(),
             flow: BTreeMap::new(),
+            cover: Vec::new(),
         }
     }
 
@@ -156,6 +160,7 @@ impl ChunkData {
         self.runs.capacity() * size_of::<Run>()
             + self.trees.heap_size()
             + self.flow.len() * size_of::<(u16, u8)>()
+            + self.cover.capacity() * size_of::<(U16Vec3, crate::grass::Cover)>()
     }
 
     pub fn iter_non_air(&self) -> impl Iterator<Item = (U16Vec3, BlockType)> + '_ {

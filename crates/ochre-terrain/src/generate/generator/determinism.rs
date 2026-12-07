@@ -167,7 +167,7 @@ fn test_chunks_from_a_fixed_map_and_seed_hash_the_same_on_every_machine() {
         assert!(seen.contains(&(block as u8)), "no {block:?} in the chunks");
     }
     // a change here shifts edits stored against generated terrain: bump `worldmap::GENERATOR_VERSION` with it
-    assert_eq!(15_294_294_251_582_606_876, first, "chunk hash changed");
+    assert_eq!(7_501_642_258_763_527_327, first, "chunk hash changed");
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn test_chunks_from_a_generated_map_hash_the_same_on_every_machine() {
     let regions = Arc::new(RegionStore::new(Arc::new(WorldTerrain::new(map))));
     // pinned: see the note on the test above
     assert_eq!(
-        8_326_910_116_437_089_432,
+        11_730_025_668_245_313_293,
         hash_chunks(&regions, &chunks),
         "chunk hash changed"
     );

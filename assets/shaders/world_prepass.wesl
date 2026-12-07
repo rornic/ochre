@@ -8,7 +8,7 @@ import bevy_pbr::{
 import bevy_render::globals::Globals;
 import super::block_texture::{block_alpha_at, foliage_level, material_fade};
 import super::dither::dither_threshold;
-import super::foliage::{is_flora, is_leaf, leaf_holes_filled, swayed};
+import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, swayed};
 import super::curvature::{curved, curved_last, eye};
 
 // the prepass's view bindings are the view and then the frame's globals, see Bevy's `PrepassPipeline`
@@ -50,7 +50,7 @@ fn vertex(vertex_in: prepass_io::Vertex) -> prepass_io::VertexOutput {
     out.position.z = min(out.position.z, 1.0);
 }
 @if(VERTEX_UVS_A) {
-    out.uv = vertex.uv;
+    out.uv = card_uv(vertex.uv);
 }
 @if(VERTEX_UVS_B) {
     out.uv_b = vertex.uv_b;

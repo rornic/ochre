@@ -1133,3 +1133,43 @@ On the main thread, `sense_haze` took about 97 `TerrainSource` samples on one fr
 | after | 19 to 25 us | 45 to 137 us |
 
 Total work rose about 6 us a frame, likely colder caches with the samples a frame apart, in exchange for removing a 0.3 to 0.6 ms spike twice a second. Bench vertex counts are unchanged.
+
+## Grass becomes a carpet round the camera (2026-12-07)
+
+Short, tall, long, seed and feather grass, flowers, ferns and heath stop being blocks. Chunks record what each open grass column grows (`ChunkData.cover`), and `CarpetLoader` builds off-grid clumps from `grass::grass_at` only for chunks within 96 blocks of the camera, each clump fading by its own distance between 40 and 80 blocks. Beyond that, the grass ground's tint carries long grass and flower drifts. Shrubs stay blocks, and the far flora path stays for them alone.
+
+`bench`, default seed, before and after:
+
+| | before | after |
+|---|---|---|
+| chunk vertices | 546,197 | 118,557 |
+| LOD level 1 | 42,609 | 8,209 (shrubs only) |
+| LOD levels 2 to 8 | 76,917 | 76,917 |
+| level 1 ring | 928,268 | 402,580 (387,124 without flora, unchanged) |
+| chunk mesh time | 719 ms | 810 ms |
+| LOD total | 194 ms | 245 ms |
+
+`bench` doesn't count the carpet's own meshes: they are built on the async pool, for nearby chunks only. The slower meshing comes from the ground tint sampling `grass_at` for long grass and flower flecks. The bench ran on a machine shared with other builds.
+
+GPU frame time:
+
+- **Setup:** seed 1 grassland at (13312, -9728), 2560x1440 with `OCHRE_NOVSYNC`, on the RTX 2060 under `xvfb-run`.
+- **Reading:** the median of `OCHRE_STATS` over 30 s per view after settling.
+- **Runs:** two alternating runs of each build, which agreed within 0.05 ms.
+
+| view | GPU before | after | opaque | prepass | shadow |
+|---|---|---|---|---|---|
+| near, standing | 24.5 ms | 24.5 ms | 6.3 → 6.7 | 1.4 → 2.0 | 4.35 → 4.64 |
+| far, eye at 4 | 24.5 ms | 24.4 ms | 6.5 → 6.8 | 1.4 → 1.8 | 4.3 → 4.6 |
+| crouched | 24.8 ms | 24.9 ms | 6.2 → 6.5 | 1.7 → 2.3 | 4.3 → 4.65 |
+
+The total doesn't move. The passes that make it up rise by about 1 to 1.3 ms together, within a 2 ms budget. The shadow rise is the carpet's vertices running through the cascades before the prepass collapses them. The total holds while its passes rise, which suggests the GPU clock or the Xvfb present path sets the frame. The per-pass numbers are the better reading.
+
+Steppe tussocks, cold sedge and savanna drifts to 1.8 blocks left `bench` unchanged: the carpet isn't in it. Seven views were then timed with the builds interleaved view by view, but under a load of 15 to 45 with other games sharing the GPU. A build's own repeats swung by up to 2x (base meadow near, 29.6 and 14.4 ms GPU median), so these runs can't judge the change. One view was consistent: the steppe ran 31.9 and 31.3 ms against base's 14.9 and 20.3 (opaque, prepass and shadow summing to 15.7 and 15.4 ms against 6.9 and 9.6). That points to the tussocks costing more than the steppe's old tufts did. The savanna views, where the tallest cards overdraw most, weren't reached. Both need a quiet machine.
+
+### Optimising the carpet (2026-12-07)
+
+`bench` now times a `carpets` stage: every grass carpet in the meshed area, built one after another. A game builds only those near the camera, on the async pool. On the default seed that's 291 chunks of carpet in 189 ms (about 0.65 ms each) and 3,187,616 vertices, about seven times the 428,000 the flora blocks took. A clump is two crossed cards, 8 vertices and 8 triangles.
+
+- **Carpet ground from the mesher's own floor.** Chunk meshing indexed its full-detail floor, took it apart, then cloned and indexed it again to read the carpet's ground heights. Switching the carpet ground off altogether took chunk meshing from about 810 to 741 ms. Reading it from the first index (`mesh_blocks_with`) won every one of four alternating pairs: 806, 805, 832 and 816 ms before against 797, 795, 791 and 780 ms after, with vertex counts unchanged. The rest is nine floor lookups per grass column, kept so clumps follow sculpted ground. Caching the ground tint's long-grass sampling on a per-mesh grid was within noise in all four pairs and was reverted.
+- **A lawn only where a lawn belongs.** Short grass thickened into a lawn in every country, so each steppe tussock and forest-floor column took up to six extra clumps. Keeping the lawn to meadow and savanna takes carpet vertices (`BENCH_AT=x,z bench 1`) from 3,191,136 to 1,913,064 at the steppe (12500, -10000) and 2,796,216 to 1,594,336 in forest (-5500, -23500), with meadow (5,505,472 to 5,475,752) and savanna (4,362,312 to 4,234,488) all but unchanged. That's the likeliest cause of the steppe's GPU rise. It hasn't been timed on the GPU yet.

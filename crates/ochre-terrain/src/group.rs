@@ -309,6 +309,7 @@ pub(crate) fn merge_chunk_meshes(parts: Vec<(Vec3, ChunkMeshes)>) -> ChunkMeshes
         spray: merge_meshes(spray),
         floor,
         floor_drawn,
+        carpet: None,
     }
 }
 

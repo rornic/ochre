@@ -1,5 +1,6 @@
 //! Voxel terrain: chunk storage and generation, meshing, octree LODs, and the world they make.
 
+pub mod carpet;
 pub mod chunk;
 pub mod chunk_loader;
 pub mod floor;
@@ -8,6 +9,7 @@ mod fade;
 mod flow;
 pub mod frost;
 pub mod generate;
+pub mod grass;
 pub mod group;
 pub mod horizon;
 pub mod lod;
@@ -105,6 +107,7 @@ impl Plugin for TerrainPlugin {
                         .chain()
                         .after(load_groups)
                         .before(unload_chunks),
+                    carpet::load_carpets.after(load_chunks).after(apply_remeshes).before(unload_chunks),
                     unload_chunks,
                 ),
             );
@@ -227,6 +230,7 @@ fn setup_terrain(
         materials.water.clone(),
         materials.solid_water,
     ));
+    commands.insert_resource(carpet::CarpetLoader::new(materials.chunk.clone()));
     commands.insert_resource(ChunkLoader::new(
         layout,
         world.bounds,

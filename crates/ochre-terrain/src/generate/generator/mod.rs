@@ -1,5 +1,6 @@
 mod buffers;
 mod canopy;
+mod carpet;
 mod chunk;
 #[cfg(test)]
 mod determinism;
@@ -18,6 +19,7 @@ mod tests;
 mod trees_mesh;
 
 pub(crate) use buffers::{ChunkMeshes, INNER_LEAVES_BAND, INNER_LEAVES_REACH};
+pub use carpet::{carpet_mesh, CarpetGround, CARPET_REACH};
 pub(crate) use chunk::LIGHT_MARGIN;
 pub use chunk::{generate_chunk, generate_chunk_mesh_with, generate_chunk_with, ChunkPasses};
 pub(crate) use chunk::generate_chunk_mesh;
