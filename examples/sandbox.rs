@@ -64,10 +64,11 @@ fn main() {
 
 // the player parts the grass it walks through
 fn part_grass(
-    player: Query<&GlobalTransform, With<ochre_gameplay::player::Player>>,
+    player: Query<(&GlobalTransform, &ochre_gameplay::player::Player)>,
+    fixed: Res<Time<Fixed>>,
     mut bodies: ResMut<ochre_terrain::carpet::CarpetBodies>,
 ) {
-    bodies.0 = player.iter().map(|t| (t.translation(), 0.6)).collect();
+    bodies.0 = player.iter().map(|(t, p)| (p.drawn_at(t.translation(), &fixed), 0.6)).collect();
 }
 
 // the stats runs are unfocused, which Bevy otherwise throttles to 60 fps

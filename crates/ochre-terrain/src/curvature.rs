@@ -92,7 +92,7 @@ pub struct Curvature {
 }
 
 /// The most places the carpet can be pressed aside at once (`curvature.wesl`'s `parting`).
-pub const PARTINGS: usize = 64;
+pub const PARTINGS: usize = 128;
 
 impl FromWorld for Curvature {
     fn from_world(world: &mut World) -> Self {

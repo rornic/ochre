@@ -87,8 +87,8 @@ const CARPET_FADE_STEP: f32 = 1.2698413;
 const CARPET_FADE_BAND: f32 = 4.0;
 
 // How far a pressed clump's tip leans away and drops, as shares of its height.
-const PART_LEAN: f32 = 0.75;
-const PART_FLATTEN: f32 = 0.55;
+const PART_LEAN: f32 = 1.2;
+const PART_FLATTEN: f32 = 0.75;
 
 // How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader.
 fn parted(world: vec3<f32>, bend: f32, height: f32) -> vec3<f32> {
@@ -98,9 +98,10 @@ fn parted(world: vec3<f32>, bend: f32, height: f32) -> vec3<f32> {
         let p = parting(i);
         let away = world.xz - p.xy;
         let d = length(away);
-        let press = p.w * (1.0 - smoothstep(p.z * 0.4, p.z, d));
+        let press = p.w * (1.0 - smoothstep(p.z * 0.3, p.z, d));
         if press > 0.0 {
-            push += away / max(d, 0.05) * press;
+            // no way to lean at a press's heart, so the blades there lie flat rather than flip between sides
+            push += away / max(d, 0.05) * press * smoothstep(0.0, p.z * 0.2, d);
             flattened = max(flattened, press);
         }
     }

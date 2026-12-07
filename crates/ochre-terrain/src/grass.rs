@@ -67,6 +67,10 @@ const TUSSOCK_WET: f32 = 0.35;
 const TUSSOCK_EDGE: f32 = 0.12;
 // Cold sedge stands upright between these heights, never cut down to a lawn.
 const SEDGE: (f32, f32) = (0.22, 0.5);
+// A forest floor's grass thins in gloomy patches this wide, in blocks, to this share of its thickness in the gloomiest.
+const GLOOM: f64 = 9.0;
+const GLOOM_LEAST: f32 = 0.45;
+const GLOOM_SALT: u32 = 0x6CA2_9E75;
 const DRIFT_SALT: u32 = 0x6CA2_9E71;
 const TUSSOCK_SALT: u32 = 0x6CA2_9E74;
 const FINE_SALT: u32 = 0x6CA2_9E72;
@@ -89,7 +93,7 @@ impl Country {
         match self {
             Country::Meadow | Country::Savanna => (1.0, 1.0),
             Country::Steppe => (0.75, 1.0),
-            Country::Forest => (0.55, 0.4),
+            Country::Forest => (0.75, 0.85),
             Country::Heath => (1.0, 0.3),
             Country::Tundra => (0.7, 0.15),
         }
@@ -124,7 +128,11 @@ pub(crate) fn grass_in(seed: u32, x: f64, z: f64, country: Country, temperature:
             (height, thick * (0.3 + 0.7 * warm))
         }
     };
-    let density = if country == Country::Steppe { density * tussock(seed, x, z, hollow, wet) } else { density };
+    let density = match country {
+        Country::Steppe => density * tussock(seed, x, z, hollow, wet),
+        Country::Forest => density * (GLOOM_LEAST + (1.0 - GLOOM_LEAST) * smoothstep(-0.2, 0.25, fbm(seed ^ GLOOM_SALT, x, z, GLOOM, 2) as f32)),
+        _ => density,
+    };
     let shortest = if matches!(country, Country::Heath | Country::Tundra) { SEDGE.0 } else { HEIGHT.0 };
     Grass {
         country,
@@ -192,6 +200,17 @@ mod tests {
         let floor = Place { shaded: true, ..meadow };
         assert_eq!(Country::Forest, grass_at(7, 0.0, 0.0, &floor).country);
         assert!(grass_at(7, 0.0, 0.0, &floor).density < grass_at(7, 0.0, 0.0, &meadow).density);
+    }
+
+    #[test]
+    fn a_forest_floor_keeps_a_real_carpet_that_thins_in_patches() {
+        let floor = Place { shaded: true, ..place(Some("forest"), 0.6) };
+        let meadow = place(Some("grassland"), 0.6);
+        let mean = |p: &Place| (0..2000).map(|i| grass_at(7, i as f64 * 1.3, i as f64 * 0.7, p).density).sum::<f32>() / 2000.0;
+        let (forest, open) = (mean(&floor), mean(&meadow));
+        assert!(forest > open * 0.45 && forest < open * 0.85, "{forest} against {open}");
+        let thin = (0..2000).filter(|&i| grass_at(7, i as f64 * 1.3, i as f64 * 0.7, &floor).density < open * 0.5).count();
+        assert!(thin > 100 && thin < 1200, "{thin} thin");
     }
 
     #[test]

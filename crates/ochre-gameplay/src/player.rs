@@ -73,6 +73,11 @@ pub struct Player {
 }
 
 impl Player {
+    /// Where the body at `body` is drawn between fixed steps, trailing it as the eyes do, for a game that wants something to follow it as smoothly.
+    pub fn drawn_at(&self, body: Vec3, fixed: &Time<Fixed>) -> Vec3 {
+        body - self.moved * (1.0 - fixed.overstep_fraction())
+    }
+
     /// What a step of `events` that moved the body from `start` to `end` adds to the view.
     pub fn after_step(&mut self, world: &World, start: Vec3, end: Vec3, events: &StepEvents) {
         self.moved = end - start;
