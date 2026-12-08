@@ -262,6 +262,8 @@ impl Material for ChunkMaterial {
             "FIRST_BIG_FLORA_CELL".into(),
             Tile::Shrub.atlas_cell() as u32,
         );
+        // the flowers whose stems take the vertex tint while their heads don't, see `stem_tint` in `foliage.wesl`
+        let stem_tinted_flora = ShaderDefVal::UInt("STEM_TINTED_FLORA".into(), Tile::stem_tinted_flora());
         // a game's blocks come after the flora and draw their own layers past the engine's, see `Tile::material_layer`
         let first_game_cell = ShaderDefVal::UInt("FIRST_GAME_CELL".into(), Tile::FIRST_GAME.atlas_cell() as u32);
         let first_game_layer = ShaderDefVal::UInt("FIRST_GAME_LAYER".into(), MATERIAL_LAYERS as u32);
@@ -293,6 +295,7 @@ impl Material for ChunkMaterial {
             inner_leaves_reach,
             inner_leaves_band,
             first_flora_cell,
+            stem_tinted_flora,
             first_big_flora_cell,
             first_game_cell,
             first_game_layer,

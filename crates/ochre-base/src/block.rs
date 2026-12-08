@@ -374,6 +374,16 @@ impl Tile {
         )
     }
 
+    // Coloured heads over greyscale stems and leaves: the vertex tint colours the stems, the heads keep their own colour.
+    pub fn stem_tinted(self) -> bool {
+        matches!(self, Tile::Poppy | Tile::Dandelion | Tile::SteppeFlower)
+    }
+
+    // The flora sprites that are `stem_tinted`, a bit each from the first flora's cell up.
+    pub fn stem_tinted_flora() -> u32 {
+        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
+    }
+
     // The first of the flora sprites, which run up to the game blocks' tiles, see `BlockType::is_flora`.
     pub const FIRST_FLORA: Tile = Tile::TallGrass;
     pub const FIRST_GAME: Tile = Tile::Game0;

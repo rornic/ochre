@@ -795,7 +795,7 @@ fn mesh_flora(
         // block foot in local units with only offsets after, so full detail's sums stay as small as chunk coordinates
         let foot = grass_tint.local_of(world.as_vec3()) - Vec3::Y * (0.5 / scale);
         // tinted just as the grass it grows from, see `mesh_opaque_greedy`
-        let tint = if tile.tinted() {
+        let tint = if tile.tinted() || tile.stem_tinted() {
             let tint = grass_tint.cold_at(foot);
             // the long grasses in the cold go oxblood, to bridge between the heath, the short ones less so
             let oxblood = match block {

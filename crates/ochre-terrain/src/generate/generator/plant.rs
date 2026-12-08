@@ -16,7 +16,7 @@ use crate::generate::trees::{Tree, TreeLook, TreeTints};
 
 /// The vertex tint the mesher gives a plant of `block` standing at (x, z): the climate's, and 1 where the plant keeps its own colour.
 pub fn plant_tint(terrain: &dyn TerrainSource, block: BlockType, x: f64, z: f64) -> Vec3 {
-    if !block.tile(Face::Side).tinted() {
+    if !block.tile(Face::Side).tinted() && !block.tile(Face::Side).stem_tinted() {
         return Vec3::ONE;
     }
     GrassTint::new(terrain, Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5), 1.0).cold_at(Vec3::ZERO)

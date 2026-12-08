@@ -56,6 +56,18 @@ fn is_game_flora(vertex_alpha: f32) -> bool {
     return slot >= 0 && slot < 32 && ((u32(constants::FLORA_GAME_SLOTS) >> u32(slot)) & 1u) == 1u;
 }
 
+// The tint a flower's texel takes: the vertex tint on its greyscale stems and leaves, none on its coloured head.
+// Other flora take the vertex tint whole.
+fn stem_tint(vertex_alpha: f32, texel: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
+    let slot = i32(floor(vertex_alpha + 0.5)) - i32(constants::FIRST_FLORA_CELL);
+    if slot < 0 || slot >= 32 || ((u32(constants::STEM_TINTED_FLORA) >> u32(slot)) & 1u) == 0u {
+        return tint;
+    }
+    let hi = max(texel.r, max(texel.g, texel.b));
+    let lo = min(texel.r, min(texel.g, texel.b));
+    return mix(tint, vec3<f32>(1.0), smoothstep(0.1, 0.3, (hi - lo) / max(hi, 0.001)));
+}
+
 // A plant's height in blocks, which `push_tuft` codes in its vertex alpha's fraction about the atlas cell.
 const FLORA_HEIGHT_SPAN: f32 = 4.0;
 const FLORA_HEIGHT_CODE: f32 = 0.4;
