@@ -58,7 +58,7 @@ fn main() {
     )
     .insert_resource(winit_settings())
     .insert_resource(ClearColor(Color::BLACK))
-    .add_systems(Update, (timed_shot, part_grass))
+    .add_systems(Update, (timed_shot, part_grass, trodden_test))
     .run();
 }
 
@@ -69,6 +69,29 @@ fn part_grass(
     mut bodies: ResMut<ochre_terrain::carpet::CarpetBodies>,
 ) {
     bodies.0 = player.iter().map(|(t, p)| (p.drawn_at(t.translation(), &fixed), 0.6)).collect();
+}
+
+// OCHRE_TRODDEN=x,z lays two test trails along +x through that spot, 4 blocks apart: fresh (z) and half risen (z + 4), kept for good
+fn trodden_test(mut field: ResMut<ochre_terrain::trodden::TroddenField>, mut frame: Local<u32>) {
+    use ochre_terrain::trodden::StampMode;
+    let Some(Vec2 { x, y: z }) = std::env::var("OCHRE_TRODDEN").ok().and_then(|s| {
+        let (x, z) = s.split_once(',')?;
+        Some(Vec2::new(x.trim().parse().ok()?, z.trim().parse().ok()?))
+    }) else {
+        return;
+    };
+    *frame += 1;
+    // again now and then, so trails come back after the field has scrolled away from them
+    if *frame % 30 != 1 {
+        return;
+    }
+    field.decay_per_second = 0.0;
+    field.body_press = 0.0;
+    for (offset, strength) in [(0.0, 1.0), (4.0, 0.5)] {
+        for i in 0..=160 {
+            field.stamp(Vec2::new(x - 20.0 + i as f32 * 0.25, z + offset), 0.8, strength, Vec2::X, StampMode::Max);
+        }
+    }
 }
 
 // the stats runs are unfocused, which Bevy otherwise throttles to 60 fps
