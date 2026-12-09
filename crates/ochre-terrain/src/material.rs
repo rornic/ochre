@@ -171,6 +171,10 @@ pub struct ChunkMaterial {
     // the prevailing wind's direction in x and z that gusts across leaves and flora travel along, zero until it is set
     #[uniform(14)]
     pub wind: Vec4,
+    // how far and which way the carpet is pressed down round the camera, see `trodden::TroddenField`
+    #[texture(15)]
+    #[sampler(16)]
+    pub trodden: Handle<Image>,
     // compiled into the shaders, see `specialize`
     pub debug: DebugSettings,
     /// No leaf or flora holes. Camera passes still alpha-test LOD fades.
@@ -379,6 +383,7 @@ impl TerrainMaterials {
             cloud_weather: clouds.weather.clone(),
             materials: inputs.materials.clone(),
             wind: Vec4::new(inputs.wind.x, inputs.wind.y, 0.0, 0.0),
+            trodden: inputs.trodden.clone(),
             debug,
             non_cutout: false,
             period,
@@ -460,6 +465,8 @@ pub(crate) struct ShaderInputs {
     pub materials: Option<Handle<Image>>,
     pub clouds: CloudLayer,
     pub curvature: Handle<ShaderBuffer>,
+    /// The trodden field's texture, see `trodden::TroddenTexture`.
+    pub trodden: Handle<Image>,
     /// Prevailing wind direction in x and z, any length: the way gusts cross the land. Zero keeps the old fixed one.
     pub wind: Vec2,
 }
@@ -627,6 +634,7 @@ mod tests {
             cloud_weather: Default::default(),
             materials: None,
             wind: Default::default(),
+            trodden: Default::default(),
             debug: Default::default(),
             non_cutout,
             period: 4,

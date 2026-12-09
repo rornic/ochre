@@ -102,19 +102,50 @@ const CARPET_FADE_BAND: f32 = 4.0;
 const PART_LEAN: f32 = 1.2;
 const PART_FLATTEN: f32 = 0.75;
 
-// How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader.
-fn parted(world: vec3<f32>, bend: f32, height: f32) -> vec3<f32> {
+// How far a pressed clump is lifted toward white at its tip and, less, its root, showing its paler underside, at full press.
+const TRODDEN_PALE: f32 = 0.3;
+const TRODDEN_PALE_ROOT: f32 = 0.2;
+
+// The trodden field (`trodden::TroddenField`): strength in red, the lean's direction in x and z in green and blue.
+// It is a ring of `TRODDEN_BLOCKS`, so ground is where it wraps to, and only trusted near the camera.
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var trodden_field: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var trodden_sampler: sampler;
+const TRODDEN_BLOCKS: f32 = 128.0;
+// How far from the camera, across, the field fades out over, so the ground wrapped in at its edge never shows.
+const TRODDEN_FADE: vec2<f32> = vec2<f32>(48.0, 60.0);
+
+// How far, 0..1, and which way (x, z) the carpet at `world` is trodden: zero for anything but a carpet clump.
+fn trodden(world: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if !is_carpet(uv) {
+        return vec3<f32>(0.0);
+    }
+    let texel = textureSampleLevel(trodden_field, trodden_sampler, world.xz / TRODDEN_BLOCKS, 0.0);
+    let across = max(abs(world.x - eye().x), abs(world.z - eye().z));
+    let lean = texel.gb * 2.0 - 1.0;
+    let strength = texel.r * (1.0 - smoothstep(TRODDEN_FADE.x, TRODDEN_FADE.y, across)) * smoothstep(0.0, 0.1, length(lean));
+    return vec3<f32>(strength, lean / max(length(lean), 0.0001));
+}
+
+// A trodden clump's tint, lightened toward its tip by `press` (`trodden`'s strength).
+fn trodden_tint(tint: vec3<f32>, press: f32, bend: f32) -> vec3<f32> {
+    return mix(tint, vec3<f32>(1.0), press * mix(TRODDEN_PALE_ROOT, TRODDEN_PALE, bend));
+}
+
+// How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader,
+// and by `trodden`'s `press`.
+fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>) -> vec3<f32> {
     var push = vec2<f32>(0.0);
-    var flattened = 0.0;
+    var flattened = press.x;
+    push += press.yz * press.x;
     for (var i = 0u; i < partings(); i++) {
         let p = parting(i);
         let away = world.xz - p.xy;
         let d = length(away);
-        let press = p.w * (1.0 - smoothstep(p.z * 0.3, p.z, d));
-        if press > 0.0 {
+        let pressed = p.w * (1.0 - smoothstep(p.z * 0.3, p.z, d));
+        if pressed > 0.0 {
             // no way to lean at a press's heart, so the blades there lie flat rather than flip between sides
-            push += away / max(d, 0.05) * press * smoothstep(0.0, p.z * 0.2, d);
-            flattened = max(flattened, press);
+            push += away / max(d, 0.05) * pressed * smoothstep(0.0, p.z * 0.2, d);
+            flattened = max(flattened, pressed);
         }
     }
     push /= max(length(push), 1.0);
@@ -137,7 +168,8 @@ fn card_uv(uv: vec2<f32>) -> vec2<f32> {
 // is, so corners shared by neighbouring leaves move together and leave no cracks. Coarse LOD
 // cells, whose faces span many blocks, stay still: their corners would drift apart and tear.
 // Flora's tops sway, by `uv`'s v, which is 0 at a plant's tip and 1 at its roots.
-fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time: f32) -> vec3<f32> {
+// A carpet clump is also pressed by `press`, what `trodden` found at `world`.
+fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time: f32, press: vec3<f32>) -> vec3<f32> {
     // bending most at the tip, as a stem does
     let bend = 1.0 - clamp(uv.y, 0.0, 1.0);
     var shrink = 0.0;
@@ -147,7 +179,7 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
         let height = flora_height(vertex_alpha);
         shrink = smoothstep(fade - CARPET_FADE_BAND, fade, distance(world, eye()));
         at.y -= shrink * bend * height;
-        at += parted(world, bend, height) * (1.0 - shrink);
+        at += parted(world, bend, height, press) * (1.0 - shrink);
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
         let height = flora_height(vertex_alpha);

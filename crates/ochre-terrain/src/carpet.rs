@@ -9,7 +9,7 @@ use bevy::{
         entity::Entity,
         query::With,
         resource::Resource,
-        system::{Commands, Query, Res, ResMut},
+        system::{Commands, Local, Query, Res, ResMut},
     },
     time::Time,
     math::{Vec2, Vec3},
@@ -24,6 +24,7 @@ use crate::chunk::{ChunkCoordinate, CHUNK_SIZE};
 use crate::curvature::{Curvature, PARTINGS};
 use crate::generate::generator::{carpet_mesh, CarpetGround, CARPET_REACH};
 use crate::material::ChunkMaterial;
+use crate::trodden::{StampMode, TroddenField};
 use crate::world::World;
 
 // A chunk's carpet is built once any of it could be within `CARPET_REACH` of the camera, and dropped a margin past that.
@@ -35,6 +36,9 @@ const MOST_TASKS: usize = 8;
 const SPRING: f32 = 2.4;
 // How far a body moves, as a share of its radius, before it presses a fresh patch and leaves the last to spring back.
 const PRESS_STEP: f32 = 0.8;
+// How far a body moves between frames to press the field along its way, and the most before it counts as a jump.
+const MIN_STEP: f32 = 0.005;
+const MOST_STEP: f32 = 2.0;
 // How far the grass leans from a body, as a multiple of the body's radius, so it parts well clear of the feet.
 const PART_REACH: f32 = 2.2;
 
@@ -100,12 +104,29 @@ pub(crate) fn part_carpet(
     bodies: Option<Res<CarpetBodies>>,
     mut presses: ResMut<Presses>,
     curvature: Option<ResMut<Curvature>>,
+    mut field: ResMut<TroddenField>,
+    mut last: Local<Vec<Vec3>>,
     time: Res<Time>,
 ) {
     let now = time.elapsed_secs();
     let bodies = bodies.as_deref().map_or(&[][..], |b| &b.0);
     let live = &bodies[..bodies.len().min(PARTINGS / 2)];
     press(&mut presses.0, live, now);
+    let press_strength = field.body_press;
+    if press_strength > 0.0 {
+        for &(at, radius) in live {
+            // a body is the nearest place one last frame, if it was within a step of there
+            let before = last.iter().filter(|b| b.distance(at) < MOST_STEP).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+            if let Some(&before) = before {
+                let step = Vec2::new(at.x - before.x, at.z - before.z);
+                if step.length() > MIN_STEP {
+                    field.stamp(Vec2::new(at.x, at.z), radius, press_strength, step, StampMode::Max);
+                }
+            }
+        }
+    }
+    last.clear();
+    last.extend(live.iter().map(|b| b.0));
     let Some(mut curvature) = curvature else { return };
     // each body presses at exactly where it is drawn, so the lean follows it between the trail's patches
     let held = live.iter().map(|&(at, radius)| (Vec2::new(at.x, at.z), radius, 1.0));

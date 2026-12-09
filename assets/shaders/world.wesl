@@ -9,7 +9,7 @@ import super::block_texture::{
     material_sample, material_triplanar, material_uv, triplanar_footprint,
 };
 import super::hash::value_noise;
-import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed};
+import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
 import super::terrain_detail::surface_detail;
@@ -108,10 +108,11 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     if !coarse && material_layer(vertex.color.a) >= 0 && vertex.uv.x > -512.0 {
         uv = material_uv(vertex.position, world_from_local[3].xyz, vertex.normal, vertex.uv);
     }
-    let swaying = swayed(out.world_position.xyz, vertex.color.a, vertex.uv, coarse, view_bindings::globals.time);
+    let press = trodden(out.world_position.xyz, vertex.uv);
+    let swaying = swayed(out.world_position.xyz, vertex.color.a, vertex.uv, coarse, view_bindings::globals.time, press);
     // bent where it's drawn, so shadows and fog are looked up where it's seen
     out.world_position = vec4<f32>(curved(swaying), 1.0);
-    out.color = vertex.color;
+    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(vertex.uv.y, 0.0, 1.0)), vertex.color.a);
     out.position = position_world_to_clip(out.world_position.xyz);
     // a mesh fading out sits a little farther than it is, so what replaces it wins where they coincide
     out.position.z *= 1.0 - material_fade.z;
