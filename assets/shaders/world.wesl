@@ -311,8 +311,9 @@ fn fragment(
     }
     color = vec4<f32>(tinted, color.a);
     // the painting's brightness and the surface's step per pixel, for ice's bump: derivatives need uniform control flow
-    let across = dpdx(world_position);
-    let down = dpdy(world_position);
+    // from the view-space position: world positions this far out are too coarse for a pixel's step
+    let across = direction_view_to_world(dpdx(view_at));
+    let down = direction_view_to_world(dpdy(view_at));
     let rise = vec2<f32>(dpdx(dot(tinted, vec3<f32>(0.2126, 0.7152, 0.0722))), dpdy(dot(tinted, vec3<f32>(0.2126, 0.7152, 0.0722))));
 
     // block meshes carry smoothed sky light, all but those with no faces at all
