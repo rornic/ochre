@@ -12,6 +12,7 @@ import super::hash::value_noise;
 import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
+import super::terrain_detail::surface_detail;
 import super::world_light::painterly_world_relief_light;
 import super::sky::SUN_LIGHT;
 import super::lod_patch::patch_tint;
@@ -204,6 +205,7 @@ fn fragment(
     }
 }
     let painted = layer >= 0;
+    var baked = 1.0;
     // a tile under a pixel across filters to its mean, so skips the lookup; leaves and plants keep
     // theirs for their holes
     var color: vec4<f32>;
@@ -246,6 +248,7 @@ fn fragment(
         }
         // occlusion rides in the cell's fraction, see `nets::AO_MID`
         let occlusion = (in.color.a - floor(in.color.a + 0.5)) * SCULPT_AO_SPREAD + SCULPT_AO_MID;
+        baked = occlusion;
         color = vec4<f32>(color.rgb * occlusion, color.a);
     } else if painted {
         if block_rate < MEAN_BLOCK_RATE {
@@ -308,8 +311,9 @@ fn fragment(
     }
     color = vec4<f32>(tinted, color.a);
     // the painting's brightness and the surface's step per pixel, for ice's bump: derivatives need uniform control flow
-    let across = dpdx(world_position);
-    let down = dpdy(world_position);
+    // from the view-space position: world positions this far out are too coarse for a pixel's step
+    let across = direction_view_to_world(dpdx(view_at));
+    let down = direction_view_to_world(dpdy(view_at));
     let rise = vec2<f32>(dpdx(dot(tinted, vec3<f32>(0.2126, 0.7152, 0.0722))), dpdy(dot(tinted, vec3<f32>(0.2126, 0.7152, 0.0722))));
 
     // block meshes carry smoothed sky light, all but those with no faces at all
@@ -325,6 +329,10 @@ fn fragment(
         let turn = wall_blend * select(1.0, RAMP_LIT_TURN, normal.y > 0.99);
         smooth_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(wall_side.x, 0.0, wall_side.y), turn));
     }
+    // a game's own fine detail on the surface, see `terrain_detail.wesl`
+    let detail = surface_detail(flat_position, distance(world_position, view_bindings::view.world_position), smooth_normal, tinted, select(-1, layer, painted), baked, across, down, rise);
+    smooth_normal = detail.normal;
+    color = vec4<f32>(color.rgb * detail.shade, color.a);
     let icy = is_ice(in.color.a);
     if icy {
         color = vec4<f32>(ice_albedo(color.rgb, sky, smooth_normal.y), color.a);

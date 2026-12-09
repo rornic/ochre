@@ -147,6 +147,11 @@ impl Floor {
         self.triangles.is_empty()
     }
 
+    /// Every triangle with the blocks its corners are drawn from, when the floor knows them.
+    pub fn faces(&self) -> impl Iterator<Item = (&[Vec3; 3], Option<&Drawn>)> {
+        self.triangles.iter().enumerate().map(|(n, t)| (t, self.drawn.get(n)))
+    }
+
     pub fn into_parts(self) -> (Vec<[Vec3; 3]>, Vec<Drawn>) {
         (self.triangles, self.drawn)
     }

@@ -31,6 +31,8 @@ Leaves and ground flora are the last painted tiles: `Tile::foliage_layer` maps t
 
 ## Lighting
 
+`assets/shaders/terrain_detail.wesl` is a hook a game replaces with a file of the same path: it is given where a painted surface pixel is, its colour, its layer, its baked occlusion and how both step per pixel, and returns the normal to light by and a colour multiplier. The engine's own is the identity.
+
 Every face, painted or not, is lit by the painterly model (`painterly.wesl`): wrapped sun, painted two-tone shadows that keep a surface's hue, an Oklab chroma grade and a gentler AO, with a warmer haze and grade. It is described in `docs/designs/painterly-lighting.md`.
 
 Gravel is tiled three times over (`SCALE` in `materials.py`), since its painted cobbles were a block or more across: the features are that much smaller, and still seamless. Shale is painted as slate, dark blue-grey and split along thin parallel cleavage, and compacted shale is that at 85%. There is no stone layer, as the placeholder rock draws shale's, see `NO_LAYER` in `materials.py`. `python materials.py Shale` installs named layers only, keeping the rest as committed. Gravel is also pulled halfway to grey (`DESATURATE`), as its orange cobbles read as bright pink scree.
