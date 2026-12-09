@@ -210,53 +210,90 @@ def fern(rng, cv):
                 stroke(cv, x, y, tip[0], tip[1], 0, 11 * (1 - t * 0.5), 1.5, 120 + 60 * t, 160 + 60 * t, steps=6)
 
 
-STEM, LEAFC = (72, 122, 44), (92, 146, 52)
+def mix(a, b, t):
+    return tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
 
 
-def flower_stem(cv, x, top, rng):
-    stroke(cv, x, 511, x + rng.uniform(-30, 30), top, rng.uniform(-30, 30), 9, 5, 0, 0, rgb=((60, 104, 38), (86, 136, 50)))
-    side = rng.choice((-1, 1))
-    ly = 511 - (511 - top) * 0.35
-    stroke(cv, x, ly, x + side * 110, ly - 70, side * 20, 18, 2, 0, 0, rgb=(LEAFC, (110, 168, 62)), steps=8)
+def petal(cv, x, y, angle, length, width, base, tip, veins=0.0):
+    """A petal from its root (x, y) out along `angle`: painted in layers that shrink toward the tip, dark at the root and light at the edge, so it shades like a brush loaded twice."""
+    ca, sa = np.cos(angle), np.sin(angle)
+    layers = 7
+    for i in range(layers):
+        f = i / (layers - 1)
+        mid = length * (0.5 + 0.2 * f)
+        cv.ellipse(x + ca * mid, y + sa * mid, length * 0.5 * (1 - 0.5 * f), width * 0.5 * (1 - 0.4 * f), tuple(int(c) for c in mix(base, tip, f)), angle=angle, steps=22)
+    if veins:
+        dark = mix(base, (0, 0, 0), 0.35)
+        for k in (-1, 0, 1):
+            stroke(cv, x + ca * length * 0.12, y + sa * length * 0.12, x + ca * length * 0.78 - sa * k * width * 0.1, y + sa * length * 0.78 + ca * k * width * 0.1, 0, veins, 0.8, 0, 0, rgb=(dark, mix(dark, tip, 0.5)), steps=5)
+
+
+def stem(cv, x, y0, x1, y1, bend, w0=5.5, w1=3.0):
+    """A thin greyscale stem, which the climate tints like the grass round it (`stem_tint` in `foliage.wesl`)."""
+    stroke(cv, x, y0 + 14, x1, y1, bend, w0, w1, 118, 178)  # starts under the canvas so its foot reaches the last row
+
+
+def blade(cv, x, y, side, length, rise, rng):
+    """A narrow greyscale leaf leaving a stem and arching up and out."""
+    stroke(cv, x, y, x + side * length, y - rise, side * length * 0.18, rng.uniform(6.5, 9), 1.2, rng.uniform(110, 135), rng.uniform(170, 200), steps=9)
+
+
+def poppy_head(cv, x, y, size, rng, seen=1.0):
+    """Four broad crinkled petals round a dark pod, the near ones painted over the far, flattened by `seen` when tipped away."""
+    for k in range(4):
+        a = k * np.pi / 2 + 0.5 + rng.uniform(-0.2, 0.2)
+        far = np.sin(a) < 0
+        base = (150, 18, 20) if far else (176, 26, 24)
+        tip = (222, 58, 44) if far else (240, 80, 56)
+        petal(cv, x, y + 4, a, size * rng.uniform(0.95, 1.1), size * 0.95, base, tip, veins=1.6)
+    cv.ellipse(x, y + 2, size * 0.22, size * 0.2, (52, 30, 28))
+    cv.ellipse(x - 1, y, size * 0.12, size * 0.11, (84, 56, 40))
 
 
 def poppy(rng, cv):
-    for x, top in ((170, 120), (350, 250)):
-        flower_stem(cv, x, top + 20, rng)
-        for k in range(5):  # four or five loose petals round a dark heart
-            a = k * 2 * np.pi / 5 + 0.3
-            cv.ellipse(x + 40 * np.cos(a), top + 40 * np.sin(a), 46, 34, (214, 40, 32) if k % 2 else (186, 28, 26), angle=a)
-        cv.ellipse(x, top, 22, 22, (46, 22, 20))
-        cv.ellipse(x, top, 9, 9, (24, 14, 14))
+    for x, top, size in ((200, 118, 66), (330, 204, 58)):
+        lean = rng.uniform(-12, 12)
+        stem(cv, x, 511, x + lean, top + 14, rng.uniform(-22, 22))
+        blade(cv, x + lean * 0.05, 511 - (511 - top) * 0.3, rng.choice((-1, 1)), 104, 78, rng)
+        poppy_head(cv, x + lean, top, size, rng)
+    # a nodding bud, hooked over on its stem
+    stem(cv, 270, 511, 262, 292, 26, 4.5, 3.0)
+    stroke(cv, 262, 292, 276, 262, 12, 3.0, 3.0, 150, 160)
+    for i, f in enumerate((0, 1, 2, 3, 4)):
+        cv.ellipse(278, 270 + f * 2, 15 - f * 1.5, 22 - f * 2, tuple(int(c) for c in mix((136, 36, 28), (206, 70, 44), f / 4)), angle=1.2)
 
 
 def dandelion(rng, cv):
-    for x in np.linspace(70, 440, 11):  # a toothed rosette
-        h = rng.uniform(60, 130) * (1.4 - abs(x - 256) / 400)
-        stroke(cv, x, 511, x + rng.uniform(-40, 40), 511 - h, rng.uniform(-15, 15), 26, 2, 0, 0, rgb=((70, 118, 42), (112, 170, 60)), steps=8)
-    for x, top in ((190, 150), (340, 270)):
-        flower_stem(cv, x, top + 20, rng)
-        for k in range(18):  # a ring of thin petals round a gold heart
-            a = k * 2 * np.pi / 18
-            cv.ellipse(x + 38 * np.cos(a), top + 38 * np.sin(a), 30, 8, (246, 206, 52), angle=a, steps=14)
-        cv.ellipse(x, top, 26, 26, (232, 176, 24))
+    for x in np.linspace(80, 430, 9):  # a toothed rosette, narrow and grey
+        h = rng.uniform(70, 130) * (1.4 - abs(x - 256) / 400)
+        stroke(cv, x, 511, x + rng.uniform(-40, 40), 511 - h, rng.uniform(-15, 15), rng.uniform(14, 20), 1.5, rng.uniform(110, 130), rng.uniform(170, 200), steps=8)
+    for x, top, size in ((196, 156, 64), (330, 252, 56)):
+        lean = rng.uniform(-10, 10)
+        stem(cv, x, 511, x + lean, top + 12, rng.uniform(-18, 18), 6.0, 3.5)
+        for ring, (count, reach, wide, base, tip) in enumerate(((20, 1.0, 0.16, (206, 140, 14), (246, 204, 52)), (14, 0.7, 0.2, (224, 164, 20), (252, 222, 90)))):
+            for k in range(count):  # a ring of narrow ligules, the inner ring turned half a step and shorter
+                a = (k + 0.5 * ring) * 2 * np.pi / count + rng.uniform(-0.05, 0.05)
+                petal(cv, x + lean + np.cos(a) * 6, top + np.sin(a) * 6, a, size * reach * rng.uniform(0.9, 1.08), size * wide, base, tip)
+        cv.ellipse(x + lean, top, size * 0.2, size * 0.2, (214, 150, 16))
+        cv.ellipse(x + lean - 2, top - 2, size * 0.1, size * 0.1, (236, 186, 40))
 
 
 def steppe_flower(rng, cv):
-    """Slender stems each ending in a small round cluster of dusty lilac florets, over a few narrow grey-green blades: muted, so it sits quietly in dry grass."""
-    for _ in range(7):  # narrow blades, grey-green like the dry steppe's
+    """Slender stems each ending in a small round cluster of dusty lilac florets, over a few narrow grey blades: muted, so it sits quietly in dry grass."""
+    for _ in range(7):  # narrow blades, tinted by the dry steppe
         x = rng.uniform(80, 430)
         lean = rng.uniform(-40, 40) + (x - 256) * 0.2
-        stroke(cv, x, 511, x + lean, 511 - rng.uniform(90, 190), lean * 0.4, rng.uniform(8, 12), 1.5, 0, 0, rgb=((84, 100, 62), (122, 138, 88)))
-    lilacs = ((178, 150, 188), (196, 170, 200), (162, 134, 178))
+        stroke(cv, x, 511, x + lean, 511 - rng.uniform(90, 190), lean * 0.4, rng.uniform(8, 12), 1.5, rng.uniform(105, 125), rng.uniform(160, 190))
     for x, top in ((rng.uniform(130, 190), rng.uniform(150, 190)), (rng.uniform(240, 290), rng.uniform(260, 300)), (rng.uniform(350, 400), rng.uniform(190, 230))):
         lean = rng.uniform(-25, 25)
-        stroke(cv, x, 511, x + lean, top + 24, lean * 0.4, 6.5, 4.5, 0, 0, rgb=((82, 102, 62), (116, 136, 86)))
+        stem(cv, x, 511, x + lean, top + 18, lean * 0.4, 4.5, 3.0)
         hx = x + lean
-        for k in range(7):  # a head of overlapping florets, bold enough to hold together blurred
-            a = k * 2 * np.pi / 7 + rng.uniform(-0.3, 0.3)
-            cv.ellipse(hx + 27 * np.cos(a), top + 27 * np.sin(a), 24, 21, lilacs[k % 3], angle=a)
-        cv.ellipse(hx, top, 20, 19, (216, 202, 216))
+        spots = sorted(((rng.uniform(-1, 1), rng.uniform(-1, 0.9)) for _ in range(40)), key=lambda p: p[1])
+        spots = [p for p in spots if p[0] ** 2 + p[1] ** 2 < 1][:13]
+        for px, py in spots:  # florets back to front, the lower ones nearer and paler
+            f = (py + 1) / 2
+            cv.ellipse(hx + px * 36, top + py * 30, rng.uniform(15, 19), rng.uniform(13, 17), tuple(int(c) for c in mix((142, 98, 184), (206, 168, 232), f)), angle=rng.uniform(0, 3))
+        cv.ellipse(hx, top + 3, 14, 13, (214, 184, 236))
 
 
 def leaf(cv, x, y, length, width, angle, tone, rgb=None):
@@ -316,6 +353,7 @@ def heath(rng, cv):
 
 
 DRAW = {"TallGrass": tall_grass, "Fern": fern, "Poppy": poppy, "Dandelion": dandelion, "ShortGrass": short_grass, "SeedGrass": seed_grass, "Shrub": shrub, "Heath": heath, "FeatherGrass": feather_grass, "SteppeFlower": steppe_flower}
+STEMMED = {"Poppy", "Dandelion", "SteppeFlower"}  # coloured heads over greyscale stems and leaves, which the climate tints
 GREY = {"TallGrass": GRASS_MEAN, "Fern": FERN_MEAN, "ShortGrass": GRASS_MEAN, "SeedGrass": GRASS_MEAN, "Shrub": SHRUB_MEAN, "FeatherGrass": FEATHER_MEAN}
 
 
@@ -338,7 +376,20 @@ def flora(name, seed, paint):
         grey = rgb.mean(-1)
         grey = level(grey, alpha > 0.5, GREY[name])
         rgb = bleed(np.repeat(grey[..., None], 3, -1), alpha)
+    if name in STEMMED:
+        rgb = level_stems(rgb, alpha)
     return np.dstack([rgb, alpha * 255]).round().clip(0, 255).astype(np.uint8)
+
+
+def level_stems(rgb, alpha):
+    """The greyscale texels (a saturation under 0.1 or so, as `stem_tint` reads them) averaging `GRASS_MEAN` in linear light, so the grass's tint colours them as it does the grass."""
+    lin = linear(rgb / 255)
+    hi, lo = lin.max(-1), lin.min(-1)
+    grey = 1 - smooth((hi - lo) / np.maximum(hi, 1e-3), 0.1, 0.3)
+    solid = (alpha > 0.5) & (grey > 0.99)
+    factor = GRASS_MEAN / lin[solid].mean()
+    lin = lin * (1 + (factor - 1) * grey)[..., None]
+    return bleed(np.clip(srgb(np.clip(lin, 0, 1)) * 255, 0, 255), alpha)
 
 
 def opaque_mean(a):
@@ -391,6 +442,12 @@ if __name__ == "__main__":
                 g = np.asarray(a, np.float32)
                 g[..., :3] *= np.array([0.32, 0.75, 0.22]) / 0.35
                 tile.paste(Image.fromarray(np.clip(g, 0, 255).astype(np.uint8), "RGBA"), (0, 0), Image.fromarray(np.clip(g, 0, 255).astype(np.uint8), "RGBA"))
+            elif name in STEMMED:  # the stems take the tint, the heads keep their colour, as `stem_tint` does
+                g = np.asarray(a, np.float32)
+                lin = linear(g[..., :3] / 255)
+                grey = 1 - smooth((lin.max(-1) - lin.min(-1)) / np.maximum(lin.max(-1), 1e-3), 0.1, 0.3)
+                g[..., :3] *= (1 + (np.array([0.32, 0.75, 0.22]) / 0.35 - 1) * grey[..., None])
+                tile.paste(Image.fromarray(np.clip(g, 0, 255).astype(np.uint8), "RGBA"), (0, 0), a)
             else:
                 tile.paste(a, (0, 0), a)
             sheet.paste(tile, (i * 520, j * 520))

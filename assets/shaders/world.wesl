@@ -9,7 +9,7 @@ import super::block_texture::{
     material_sample, material_triplanar, material_uv, triplanar_footprint,
 };
 import super::hash::value_noise;
-import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, swayed};
+import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
 import super::world_light::painterly_world_relief_light;
@@ -298,7 +298,7 @@ fn fragment(
     }
 }
     // ambient occlusion and grass/leaf tint, which sculpted ground applied itself above
-    var tinted = select(color.rgb * in.color.rgb, color.rgb, sculpted);
+    var tinted = select(color.rgb * stem_tint(in.color.a, color.rgb, in.color.rgb), color.rgb, sculpted);
     if painted {
         tinted = tinted * drift(world_position.xz);
     }

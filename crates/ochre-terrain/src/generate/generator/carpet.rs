@@ -46,8 +46,12 @@ const LAWN: (f32, f32) = (0.25, 0.6);
 // How much of its height grass under a flower keeps, so the flower stands clear of it.
 const UNDER_FLOWER: f32 = 0.45;
 // A clump's card half width in blocks, and how far its tip leans off upright as a share of its height.
-const HALF_WIDTH: (f32, f32) = (0.16, 0.3);
+const HALF_WIDTH: (f32, f32) = (0.12, 0.26);
 const LEAN: f32 = 0.25;
+// A clump's height as a share of its country's, and how many stand taller still.
+const CLUMP_HEIGHT: (f32, f32) = (0.75, 1.35);
+const TALL_SHARE: f32 = 0.15;
+const TALL_BOOST: f32 = 1.35;
 // Grass up to this tall may be a short sprite, whose blades fill only its lower half; past this seed heads may show.
 const SHORT_SPRITE: f32 = 0.45;
 const SEED_SPRITE: f32 = 0.6;
@@ -71,13 +75,20 @@ const STUBBLE: f32 = 0.08;
 const CLEARING_EDGE: f32 = 0.6;
 // Heath stands as its block did, about half a block, over the sedge.
 const HEATH_HEIGHT: f32 = 0.5;
-// How far a clump's root sinks into the ground, so a slope doesn't show daylight under it.
+// How far a clump's root sinks into the ground, so a slope doesn't show daylight under it, and how much further for each unit of slope.
 const SINK: f32 = 0.05;
+const SLOPE_SINK: f32 = 0.1;
+// How far over a block's top the ground may rise and still be that block's, as a slope can rise a block across it.
+const SURFACE_ABOVE: f32 = 1.5;
 // A flower or fern as the flora blocks drew them: height and width as a share of a block, and how much shorter at most.
 const PLANT_SIZE: (f32, f32) = (0.7, 1.25);
 const PLANT_WIDTH: (f32, f32) = (0.6, 1.3);
 const PLANT_SHORTEN: f32 = 0.2;
 const PLANT_REACH: f32 = 0.45 * std::f32::consts::SQRT_2;
+// A flower's card as a share of the grass's height, so its head stands just over the grass, its tallest, and its card's width as a share of its height.
+const FLOWER_HEIGHT: (f32, f32) = (1.3, 1.8);
+const FLOWER_TALLEST: (f32, f32) = (0.5, 1.2);
+const FLOWER_WIDTH: (f32, f32) = (0.6, 0.8);
 const BIG_FERN_HEIGHT: (f32, f32) = (1.9, 3.3);
 const BIG_FERN_HALF_WIDTH: (f32, f32) = (1.1, 1.8);
 const FLORA_ROOT_SHADE: f32 = 0.65;
@@ -110,10 +121,11 @@ pub(super) fn carpet_ground(
                 return None;
             }
             let top = cell.as_vec3() - Vec3::Y * 0.5;
-            let heights = std::array::from_fn(|i| {
+            let found = std::array::from_fn(|i| {
                 let at = top + Vec3::new((i / 3) as f32 * 0.5 - 0.5, 0.0, (i % 3) as f32 * 0.5 - 0.5);
-                floor.surface(at, 2.0, 0.6).map_or(top.y, |(y, _)| y)
+                floor.surface(at, 2.0, SURFACE_ABOVE).map(|(y, _)| y)
             });
+            let heights = fill_heights(found, top.y);
             Some(Column {
                 cell,
                 cover,
@@ -124,6 +136,13 @@ pub(super) fn carpet_ground(
         })
         .collect();
     (!columns.is_empty()).then_some(CarpetGround { origin, columns })
+}
+
+// Samples the floor misses (past a steep rise, or off the edge of the chunk's floor) take the mean of those it found, not the block's flat top, which sank slopes' clumps.
+fn fill_heights(found: [Option<f32>; 9], flat: f32) -> [f32; 9] {
+    let known: Vec<f32> = found.iter().flatten().copied().collect();
+    let mean = if known.is_empty() { flat } else { known.iter().sum::<f32>() / known.len() as f32 };
+    found.map(|h| h.unwrap_or(mean))
 }
 
 impl Column {
@@ -173,6 +192,7 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
     let accent = column.cover.accent;
     let flower = matches!(accent, Some(BlockType::Poppy | BlockType::Dandelion | BlockType::SteppeFlower));
     let top = column.cell.as_vec3() - Vec3::Y * 0.5;
+    let ground_here = grass_tint.ground_at(top);
     // a lawn is a meadow's and a savanna's: tussocks, a forest's floor and sedge stay thin
     let lawn = if matches!(grass.country, Country::Meadow | Country::Savanna) { 1.0 - smoothstep(LAWN.0, LAWN.1, grass.height) } else { 0.0 };
     let main = (CLUMPS * grass.density).round() as u32;
@@ -202,14 +222,15 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
         let jitter = |salt: u32| hash01(world, 40 * k + salt);
         let offset = Vec3::new(jitter(1) - 0.5, 0.0, jitter(2) - 0.5);
         let (y, facing) = column.surface(offset);
-        let root = (top + offset).with_y(y - SINK);
+        let root = (top + offset).with_y(y - SINK - SLOPE_SINK * (1.0 - facing.y * facing.y).sqrt() / facing.y.max(0.5));
         let long = accent == Some(BlockType::LongGrass) && k >= clumps;
         let base = match accent {
             Some(BlockType::LongGrass) if long => grass.country.tallest(),
             Some(BlockType::Heath) if k >= clumps => HEATH_HEIGHT,
             _ => grass.height,
         };
-        let height = base * between((0.7, 1.15), jitter(3)) * if flower { UNDER_FLOWER } else { 1.0 };
+        let taller = if jitter(12) < TALL_SHARE { TALL_BOOST } else { 1.0 };
+        let height = base * between(CLUMP_HEIGHT, jitter(3)) * taller * if flower { UNDER_FLOWER } else { 1.0 };
         let cut = STUBBLE.min(height);
         let height: f32 = cut + (height - cut) * uncut(root + origin.as_vec3(), clearings);
         let sprite = match extra_sprite {
@@ -223,9 +244,9 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
             root,
             ground: facing,
             height: card,
-            half_width: between(HALF_WIDTH, jitter(8)) * (0.8 + height).min(1.3),
+            half_width: between(HALF_WIDTH, jitter(8)) * (0.45 + height).min(1.2),
             angle: jitter(9) * std::f32::consts::PI,
-            lean: Vec3::new(jitter(6) - 0.5, 0.0, jitter(7) - 0.5) * (2.0 * LEAN * height),
+            lean: Vec3::new(jitter(6) - 0.5, 0.0, jitter(7) - 0.5) * (2.0 * LEAN * height * (0.2 + 1.8 * jitter(11) * jitter(11))),
         };
         let ground_tint = grass_tint.ground_at(root);
         let dry = (dry_base + 0.9 * (height - 0.5)).clamp(-1.0, 1.0) * 0.5 + 0.5;
@@ -242,7 +263,10 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
     }
     let standing = uncut(top + origin.as_vec3(), clearings) > 0.5;
     if let Some(plant) = accent.filter(|&a| standing && (flower || matches!(a, BlockType::Fern | BlockType::BigFern))) {
-        mesh_plant(plant, world, top, column, grass_tint, buffers);
+        // a flower's stems take the tint the grass round them has at its tips
+        let dry_here = (dry_base + 0.9 * (grass.height - 0.5)).clamp(-1.0, 1.0) * 0.5 + 0.5;
+        let stem = if cold { SEDGE_OLIVE.lerp(SEDGE_DUN, dry_here) * column.shade } else { ground_here * country_tint * GREENER.lerp(GOLDEN, dry_here) } * TIP_LIFT;
+        mesh_plant(plant, world, top, column, grass_tint, (grass.height, stem), buffers);
     }
 }
 
@@ -273,10 +297,11 @@ fn fade_code(range: (u32, u32), roll: f32) -> f32 {
 }
 
 // A flower or fern standing over the grass, sized as its block was.
-fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_tint: &GrassTint, buffers: &mut MeshBuffers) {
+fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_tint: &GrassTint, (grass_height, stem): (f32, Vec3), buffers: &mut MeshBuffers) {
     let jitter = |salt: u32| hash01(world, 900 + salt);
     let atlas = plant.tile(Face::Side).atlas_cell();
     let tint = if plant.tile(Face::Side).tinted() { grass_tint.ground_at(top) * column.shade } else { Vec3::ONE };
+    let flower = plant.tile(Face::Side).stem_tinted();
     let fade = fade_code(ACCENT_FADE, jitter(0));
     if plant == BlockType::BigFern {
         let offset = Vec3::new(jitter(1) - 0.5, 0.0, jitter(2) - 0.5) * 0.36;
@@ -296,15 +321,23 @@ fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_
         let (y, facing) = column.surface(offset);
         let base = (1.0 - jitter(3) * PLANT_SHORTEN) * between(PLANT_SIZE, jitter(4));
         let height = if k == 0 { base } else { base * between((0.5, 0.95), jitter(salt + 3)) };
+        let (height, half_width) = if flower {
+            let height = (grass_height * between(FLOWER_HEIGHT, jitter(4)) * (1.0 - jitter(3) * PLANT_SHORTEN)).clamp(FLOWER_TALLEST.0, FLOWER_TALLEST.1);
+            let height = if k == 0 { height } else { height * between((0.6, 0.95), jitter(salt + 3)) };
+            (height, height * between(FLOWER_WIDTH, jitter(salt + 4)))
+        } else {
+            (height.min(1.0), PLANT_REACH * between(PLANT_WIDTH, jitter(salt + 4)))
+        };
         let tuft = Tuft {
             root: (top + offset).with_y(y - SINK),
             ground: facing,
-            height: height.min(1.0),
-            half_width: PLANT_REACH * between(PLANT_WIDTH, jitter(salt + 4)),
+            height,
+            half_width,
             angle: if k == 0 { std::f32::consts::FRAC_PI_4 } else { jitter(salt + 5) * std::f32::consts::PI },
             lean: Vec3::ZERO,
         };
-        push_clump(buffers, &tuft, 1.0, atlas, tint * FLORA_ROOT_SHADE, tint, column.lit, fade);
+        let (root_tint, tip_tint) = if flower { (stem * ROOT_GROUND, stem) } else { (tint * FLORA_ROOT_SHADE, tint) };
+        push_clump(buffers, &tuft, 1.0, atlas, root_tint, tip_tint, column.lit, fade);
     }
 }
 
@@ -340,6 +373,15 @@ mod tests {
         assert!(edge > 0.0 && edge < 1.0, "{edge}");
         assert_eq!(1.0, uncut(Vec3::new(14.0, 64.0, 10.0), &clearing));
         assert_eq!(1.0, uncut(Vec3::ZERO, &[]));
+    }
+
+    #[test]
+    fn a_missed_sample_takes_the_mean_of_the_ground_found_not_the_flat_top() {
+        let mut found = [Some(1.0); 9];
+        found[4] = None;
+        found[0] = Some(3.0);
+        assert_eq!(1.25, fill_heights(found, 0.0)[4]);
+        assert_eq!([7.0; 9], fill_heights([None; 9], 7.0));
     }
 
     #[test]
