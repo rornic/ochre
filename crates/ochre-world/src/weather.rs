@@ -18,6 +18,7 @@ use bevy::{
     render::{
         mesh::MeshVertexBufferLayoutRef,
         render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
+        storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
@@ -34,7 +35,11 @@ use crate::{
 };
 use bevy::math::DVec2;
 use ochre_base::{block::BlockType, math::smoothstep};
-use ochre_terrain::{curvature::WORLD_CURVE, world::World};
+use ochre_terrain::{
+    curvature::{Curvature, WORLD_CURVE},
+    material::{push_shader_defs, water_level},
+    world::World,
+};
 
 /// Rain, snow, storms and rainbows. `clear_sky` keeps only fair-weather cloud, so a wound-on recording avoids storms.
 #[derive(Default)]
@@ -48,11 +53,13 @@ impl Plugin for WeatherPlugin {
             MaterialPlugin::<RainMaterial>::default(),
             MaterialPlugin::<SnowMaterial>::default(),
             MaterialPlugin::<RainbowMaterial>::default(),
+            MaterialPlugin::<BoltMaterial>::default(),
         ))
         .add_audio_source::<Thunder>()
         .init_resource::<TimeOfDay>()
         .init_resource::<DaylightShare>()
         .init_resource::<RainCover>()
+        .init_resource::<Curvature>()
         .insert_resource(Weather {
             calm: self.clear_sky,
             ..default()
@@ -63,7 +70,7 @@ impl Plugin for WeatherPlugin {
             (
                 start_forecast,
                 run_weather,
-                (darken_sky, fall_rain, strike_lightning, show_rainbow, mix_rain),
+                (darken_sky, fall_rain, strike_lightning, veil_bolts, show_rainbow, mix_rain),
             )
                 .chain(),
         );
@@ -384,6 +391,55 @@ effect_material!(
     fragment: "shaders/rainbow.wesl"
 );
 
+/// A bolt of lightning, light added through the haze and rain between it and the camera, see `bolt.wesl`.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct BoltMaterial {
+    #[uniform(0)]
+    params: Vec4,
+    // what the land bends around, see `curvature::Curvature`
+    #[storage(8, read_only)]
+    curvature: Handle<ShaderBuffer>,
+}
+
+impl Effect for BoltMaterial {
+    fn params(&self) -> Vec4 {
+        self.params
+    }
+
+    fn set_params(&mut self, params: Vec4) {
+        self.params = params;
+    }
+}
+
+impl Material for BoltMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/bolt.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        push_shader_defs(descriptor, &[water_level()]);
+        Ok(())
+    }
+}
+
 // The box of rain round the camera, in blocks; matches `BOX` in `rain.wesl`.
 const RAIN_BOX: Vec3 = Vec3::new(48.0, 32.0, 48.0);
 // Streaks filling it in the heaviest rain.
@@ -405,7 +461,7 @@ struct WeatherHandles {
     rain: Handle<RainMaterial>,
     snow: Handle<SnowMaterial>,
     rainbow: Handle<RainbowMaterial>,
-    bolt: Handle<StandardMaterial>,
+    bolt: Handle<BoltMaterial>,
 }
 
 #[derive(Component)]
@@ -428,13 +484,15 @@ fn show_if(visibility: &mut Mut<Visibility>, shown: bool) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_weather(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut rains: ResMut<Assets<RainMaterial>>,
     mut snows: ResMut<Assets<SnowMaterial>>,
     mut rainbows: ResMut<Assets<RainbowMaterial>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut bolts: ResMut<Assets<BoltMaterial>>,
+    curvature: Res<Curvature>,
     assets: Res<AssetServer>,
 ) {
     let rain = rains.add(RainMaterial { params: Vec4::ZERO });
@@ -467,13 +525,9 @@ fn spawn_weather(
         NotShadowCaster,
         NotShadowReceiver,
     ));
-    let bolt = standard.add(StandardMaterial {
-        base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(4.0, 4.4, 6.0),
-        emissive_exposure_weight: 0.0,
-        fog_enabled: false,
-        cull_mode: None,
-        ..default()
+    let bolt = bolts.add(BoltMaterial {
+        params: Vec4::ZERO,
+        curvature: curvature.buffer.clone(),
     });
     commands.insert_resource(WeatherHandles {
         rain,
@@ -682,6 +736,8 @@ const MAX_THUNDER: usize = 3;
 const THUNDER_FALLOFF: f32 = 0.75;
 // A strike lights the sky this far off, in blocks, at full strength within the near range.
 const FLASH_REACH: f32 = 2_500.0;
+// Blocks of the heaviest rain that hide all but 1/e of a bolt's light; matches `RAIN_VEIL` in `bolt.wesl`.
+const RAIN_VEIL: f32 = 1500.0;
 // Strikes are decided a slot of game seconds at a time, from seed and storms alone, so every client agrees.
 const STRIKE_SLOT: f64 = 4.0;
 // A strike lands within this many blocks of its core.
@@ -698,6 +754,20 @@ const MAX_STRIKE_PACE: f64 = 8.0;
 #[derive(Component)]
 struct Bolt {
     age: f32,
+}
+
+// How much of a full flash a bolt `distance` blocks off gives: its light falls with the square of the distance past the near range, to nothing at the flash's reach, and the rain between takes its share.
+fn flash_strength(distance: f32, rain: f32) -> f32 {
+    let spread = (STRIKE_DISTANCE.1 / distance.max(1.0)).powi(2).min(1.0);
+    let reach = 1.0 - smoothstep(FLASH_REACH * 0.5, FLASH_REACH, distance);
+    spread * reach * (-rain * distance / RAIN_VEIL).exp()
+}
+
+// Tells the bolts' shader how hard it rains at the camera.
+fn veil_bolts(weather: Res<Weather>, handles: Option<Res<WeatherHandles>>, mut bolts: ResMut<Assets<BoltMaterial>>) {
+    if let Some(handles) = handles {
+        set_params(&mut bolts, &handles.bolt, Vec4::new(weather.rain, 0.0, 0.0, 0.0));
+    }
 }
 
 #[derive(Component)]
@@ -910,7 +980,7 @@ fn strike_lightning(
             commands.spawn(Flash {
                 age: 0.0,
                 flicker: 0.12 + 0.10 * draws.next() as f32,
-                strength: ((FLASH_REACH - distance) / (FLASH_REACH - STRIKE_DISTANCE.1)).clamp(0.0, 1.0),
+                strength: flash_strength(distance, weather.rain),
             });
         }
         if distance < FAR_THUNDER_HEARD {
@@ -1063,6 +1133,15 @@ mod tests {
 
     fn strikes_over(forecast: &Forecast, seed: u32, eye: DVec2, slots: std::ops::Range<i64>) -> Vec<Strike> {
         slots.flat_map(|slot| strikes_in_slot(forecast, seed, slot, eye, 28_000.0)).collect()
+    }
+
+    #[test]
+    fn test_a_far_strike_flashes_less_and_rain_dims_it() {
+        assert_eq!(1.0, flash_strength(STRIKE_DISTANCE.1, 0.0));
+        let far = [1000.0, 1600.0, 2200.0].map(|d| flash_strength(d, 0.0));
+        assert!(far[0] < 0.3 && far[0] > far[1] && far[1] > far[2], "{far:?}");
+        assert_eq!(0.0, flash_strength(FLASH_REACH, 0.0));
+        assert!(flash_strength(1000.0, 1.0) < 0.6 * flash_strength(1000.0, 0.0));
     }
 
     #[test]
