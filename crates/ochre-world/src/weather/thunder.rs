@@ -30,6 +30,9 @@ const THUNDER_SECONDS: f32 = 7.0;
 const THUNDER_GAIN: f32 = 0.46;
 // Strikes within the first distance are heard at full force, fading by the log out to the second.
 const THUNDER_HEARD: (f32, f32) = (120.0, 520.0);
+// Past the farthest strikes' distance, out to the farthest heard, the air's low-pass closes this far (a share of its cutoff gone), so far thunder is a low rumble with no hiss in it.
+const FAR_DULLING: f32 = 0.55;
+const FAR_HEARD: (f32, f32) = (520.0, 12_000.0);
 // The roll's gain from the farthest strikes and the nearest.
 const ROLL_GAIN: (f32, f32) = (0.30, 1.16);
 // Frames back the two echoes come from, ~120 ms and ~270 ms; the first is heard in the other ear.
@@ -45,6 +48,7 @@ impl Decodable for Thunder {
             - (ops::ln(self.distance / THUNDER_HEARD.0)
                 / ops::ln(THUNDER_HEARD.1 / THUNDER_HEARD.0))
             .clamp(0.0, 1.0);
+        let far = (ops::ln(self.distance.max(FAR_HEARD.0) / FAR_HEARD.0) / ops::ln(FAR_HEARD.1 / FAR_HEARD.0)).clamp(0.0, 1.0);
         let mut rng = (self.seed << 1) | 1;
         let mut uniform = || next_random(&mut rng) * 0.5 + 0.5;
 
@@ -119,6 +123,7 @@ impl Decodable for Thunder {
             frame: 0,
             channel: 0,
             near,
+            far,
             swells,
             shocks,
             low: [[0.0; 4]; 2],
@@ -156,6 +161,8 @@ pub(crate) struct ThunderDecoder {
     channel: usize,
     // 0 for the farthest strikes, 1 for the nearest
     near: f32,
+    // 0 out to the farthest strikes, 1 at the farthest heard
+    far: f32,
     swells: [Swell; 4],
     shocks: [Shock; 5],
     // per ear: the roll's three low-pass stages, then one finding the rumble below ~25 Hz to remove
@@ -268,7 +275,7 @@ impl Iterator for ThunderDecoder {
         let sample = (sample * tail).tanh();
 
         // the air dulls it: round 2.5 kHz from the nearest strikes at first, closing to round 270 Hz within half a second
-        let cut = (0.038 + (0.020 + 0.240 * near) * ops::exp(-t / 0.14)).clamp(0.036, 0.300);
+        let cut = (0.038 * (1.0 - FAR_DULLING * self.far) + (0.020 + 0.240 * near) * ops::exp(-t / 0.14)).clamp(0.016, 0.300);
         let [a1, a2] = &mut self.air[c];
         *a1 += (sample - *a1) * cut;
         *a2 += (*a1 - *a2) * cut;
@@ -343,5 +350,17 @@ mod tests {
         );
         // and it's loud from the very start
         assert!(rms(&near[..88]) > 0.1, "{}", rms(&near[..88]));
+    }
+
+    #[test]
+    fn test_far_thunder_is_duller_than_the_farthest_strikes() {
+        // the share of the left ear's power above ~500 Hz
+        let bright = |distance: f32| {
+            let left: Vec<f32> = Thunder { distance, seed: 9 }.decoder().step_by(2).collect();
+            let mut low = 0.0f32;
+            let high: Vec<f32> = left.iter().map(|x| { low += (x - low) * 0.066; x - low }).collect();
+            rms(&high) / rms(&left)
+        };
+        assert!(bright(12_000.0) < bright(STRIKE_DISTANCE.1) * 0.85, "{} {}", bright(12_000.0), bright(STRIKE_DISTANCE.1));
     }
 }
