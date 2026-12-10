@@ -840,12 +840,28 @@ pub(super) fn far_boxes(tree: &Tree, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
     boxes
 }
 
-// A thicket in a mesh with lowest block `base` and `cell`-block cells: its leaf cards, fewer and wider as cells widen.
+// needs feel check: a thicket's stems against a tree's bark, greyer and darker as young wood is
+const THICKET_STEM: Vec3 = Vec3::new(0.62, 0.56, 0.52);
+
+// A thicket's plant in a mesh with lowest block `base` and `cell`-block cells: its stems at full detail, and its leaf cards, fewer and wider as cells widen.
 pub(super) fn thicket_boxes(thicket: &Thicket, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
     let mesh_at = |block: Vec3| (block - base.as_vec3()) / cell as f32 - 0.5;
-    thicket
-        .cards(cell as f32, 1.5 * cell as f32)
+    // stems thinner than a pixel past the chunks aren't drawn
+    let stems = if cell == 1 { thicket.stems() } else { Vec::new() };
+    stems
         .into_iter()
+        .map(|stem| TreeBox {
+            min: mesh_at(stem.foot - Vec3::new(stem.radius, 0.0, stem.radius)),
+            max: mesh_at(stem.foot + Vec3::new(stem.radius, stem.height, stem.radius)),
+            block: BlockType::Log,
+            tint: THICKET_STEM,
+            faces: BoxFaces::Sides,
+            taper: 0.0,
+            shape: BoxShape::Trunk { lean: stem.lean / cell as f32, radius: stem.radius / cell as f32 },
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(thicket.cards(cell as f32, 1.5 * cell as f32).into_iter()
         .map(|card| {
             let half = Vec3::splat(card.size / 2.0);
             TreeBox {
@@ -857,7 +873,7 @@ pub(super) fn thicket_boxes(thicket: &Thicket, base: I64Vec3, cell: i64) -> Vec<
                 taper: 0.0,
                 shape: BoxShape::Card { facing: card.facing, shading: card.shading },
             }
-        })
+        }))
         .collect()
 }
 

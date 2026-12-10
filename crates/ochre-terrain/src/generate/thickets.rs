@@ -1,21 +1,22 @@
-//! Tall thickets: leafy understory 7 to 12 blocks tall in patches of a forest, a pure function of seed and place like trees.
+//! Tall thickets: patches of a forest packed with stemmed understory plants up to 7 to 12 blocks tall, a pure function of seed and place like trees.
 
 use crate::generate::trees::TreeGround;
 use crate::grass::tall_scrub_in;
-use bevy::math::{I64Vec2, Vec3};
+use bevy::math::{I64Vec2, Vec2, Vec3};
 use ochre_base::terrain_source::TerrainSource;
 
-// One thicket may stand in each cell of this many blocks, at a hashed column in it.
-const CELL: i64 = 4;
-// How tall a thicket stands, in blocks, and how wide round its stem its leaves spread.
+// One plant may stand in each cell of this many blocks, at a hashed column in it, so a patch's heart is packed and its plants grow into each other.
+const CELL: i64 = 2;
+// How tall a plant in a patch's heart stands, in blocks, the share of that one at its edge stands, and how far round its foot its stems lean out.
 const HEIGHT: (f32, f32) = (7.0, 12.0);
-const RADIUS: (f32, f32) = (1.5, 2.2);
+const EDGE: f32 = 0.5;
+const RADIUS: (f32, f32) = (1.0, 1.6);
 // needs feel check: a thicket's leaves against the grass's tint, younger and lighter than a crown's
 const TINT: Vec3 = Vec3::new(0.9, 1.0, 0.78);
 const TINT_WANDER: f32 = 0.1;
 const SALT: u32 = 8000;
 
-/// A thicket's placement: the middle of its stem's column at the ground's height, how tall, how wide, and its tint over the grass's.
+/// One plant of a thicket: the middle of its foot's column at the ground's height, how tall, how far its stems lean out, and its tint over the grass's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thicket {
     pub base: Vec3,
@@ -33,8 +34,8 @@ pub const THICKET_MAX_CELL: i64 = 4;
 pub fn drawn_at(thicket: &Thicket, cell: i64) -> bool {
     match cell {
         1 => true,
-        2 => thicket.rank < 0.32,
-        c if c <= THICKET_MAX_CELL => thicket.rank < 0.18,
+        2 => thicket.rank < 0.12,
+        c if c <= THICKET_MAX_CELL => thicket.rank < 0.06,
         _ => false,
     }
 }
@@ -68,10 +69,12 @@ pub fn thickets_near(noise: &dyn TerrainSource, ground: &mut impl TreeGround, mi
 
 fn thicket_at(noise: &dyn TerrainSource, ground: &mut impl TreeGround, x: i64, z: i64) -> Option<Thicket> {
     let biome = noise.biomes().name(ground.biome(x, z));
-    if hash(x, z, 2) >= tall_scrub_in(noise.seed(), x as f64, z as f64, biome) || ground.wet(x, z) || ground.rocky(x, z) {
+    let patch = tall_scrub_in(noise.seed(), x as f64, z as f64, biome);
+    if hash(x, z, 2) >= patch || ground.wet(x, z) || ground.rocky(x, z) {
         return None;
     }
-    let height = HEIGHT.0 + (HEIGHT.1 - HEIGHT.0) * hash(x, z, 3);
+    // shorter toward a patch's edge, so a patch rises to its heart as a mound of plants
+    let height = (HEIGHT.0 + (HEIGHT.1 - HEIGHT.0) * hash(x, z, 3)) * (EDGE + (1.0 - EDGE) * patch);
     Some(Thicket {
         base: Vec3::new(x as f32 + 0.5, ground.height(x, z) as f32, z as f32 + 0.5),
         height,
@@ -91,105 +94,106 @@ pub struct ThicketCard {
     pub shade: f32,
 }
 
-// Leaves from this far up the stem; at full detail cards this far apart in blocks over the surface, as wide as a near crown's.
-const FIRST: f32 = 1.0;
-const SPACING: f32 = 1.5;
-const CARD_SIZE: (f32, f32) = (2.0, 2.7);
-// Its outline is a vase: this share of the radius at the foot, full from this far up, drawn in over the top this share of its height.
-const FOOT: f32 = 0.45;
-const FULL_AT: f32 = 0.55;
-const CROWN: f32 = 0.3;
-// Each card's radius strays this much either way so the outline is lumpy, and its centre sits this share of it out.
-const LUMP: f32 = 0.18;
-const SIT: f32 = 0.78;
-// Facing strays this much off the surface's, lighting leans this much up, and cards darken to this at the foot, straying this much.
-const STRAY: f32 = 0.45;
+/// One stem of a thicket's plant: its foot, how far its top leans off it (bowing as height squared), how tall and how thick, in world blocks.
+#[derive(Clone, Copy, Debug)]
+pub struct ThicketStem {
+    pub foot: Vec3,
+    pub lean: Vec2,
+    pub height: f32,
+    pub radius: f32,
+}
+
+// A plant's stems: how many, how far apart at its foot, how high they reach as shares of its height, and how thick.
+const STEMS: (usize, usize) = (3, 4);
+const FOOT_SPREAD: f32 = 0.3;
+const STEM_TOP: (f32, f32) = (0.6, 0.85);
+const STEM_RADIUS: (f32, f32) = (0.045, 0.08);
+// Leaves from this share up a stem, a clump of cards this far apart along it, standing out this far, as wide as these, and how many crown the top.
+const LEAVES_FROM: f32 = 0.4;
+const CLUMP_STEP: f32 = 1.5;
+const CLUMP_OUT: (f32, f32) = (0.2, 0.55);
+const CARD_SIZE: (f32, f32) = (1.7, 2.3);
+const CROWN: usize = 3;
+// Facing strays this much off out-and-up, lighting leans this much up, and cards darken to this at the foot, straying this much.
+const STRAY: f32 = 0.5;
 const LIGHT_UP: f32 = 0.35;
-const FOOT_SHADE: f32 = 0.62;
+const FOOT_SHADE: f32 = 0.6;
 const SHADE_WANDER: f32 = 0.08;
-// The core: crossed cards this dark up the stem, so no gap between the outer cards shows the far side.
-const CORE_SHADE: f32 = 0.5;
-// Coarser cells: two rows of two and then one, as the far trees' crowns have fewer cards, tipped up this much.
+// Coarser cells: a couple of wide cards at these shares up, tipped up this much, as wide as this many radii.
+const COARSE_UPS: [f32; 2] = [0.35, 0.75];
 const TIP_UP: f32 = 0.2;
+const COARSE_SIZE: f32 = 2.6;
 
 impl Thicket {
-    // Its radius `up` (0 at the first leaves, 1 at the top) of the way up, before lumps.
-    fn width_at(&self, up: f32) -> f32 {
-        let rise = (up / FULL_AT).min(1.0);
-        let rise = FOOT + (1.0 - FOOT) * rise * (2.0 - rise);
-        let over = ((up - (1.0 - CROWN)) / CROWN).max(0.0);
-        self.radius * rise * libm::sqrtf((1.0 - over * over).max(0.15))
+    fn h(&self, a: i64, b: i64, salt: u32) -> f32 {
+        hash(self.base.x.floor() as i64 * 7 + a, self.base.z.floor() as i64 * 13 + b, salt)
+    }
+
+    /// Its stems: thin, bowing out from its foot like a vase, the leaves held up along their upper part.
+    pub fn stems(&self) -> Vec<ThicketStem> {
+        let count = STEMS.0 + (self.h(0, 0, 20) * (STEMS.1 - STEMS.0 + 1) as f32) as usize;
+        let turn = self.h(0, 0, 21) * std::f32::consts::TAU;
+        (0..count.min(STEMS.1))
+            .map(|k| {
+                let h = |salt: u32| self.h(k as i64, 0, salt);
+                let (sin, cos) = libm::sincosf(turn + (k as f32 + (h(22) - 0.5) * 0.7) * std::f32::consts::TAU / count as f32);
+                let out = Vec2::new(cos, sin);
+                ThicketStem {
+                    foot: self.base + Vec3::new(out.x, 0.0, out.y) * FOOT_SPREAD * h(23),
+                    lean: out * self.radius * (0.6 + 0.4 * h(24)),
+                    height: self.height * (STEM_TOP.0 + (STEM_TOP.1 - STEM_TOP.0) * h(25)),
+                    radius: STEM_RADIUS.0 + (STEM_RADIUS.1 - STEM_RADIUS.0) * h(26),
+                }
+            })
+            .collect()
     }
 
     /// Its leaf cards for cells `detail` blocks wide (1 at full detail), none narrower than `least`.
     pub fn cards(&self, detail: f32, least: f32) -> Vec<ThicketCard> {
-        let (x, z) = (self.base.x.floor() as i64, self.base.z.floor() as i64);
-        let span = self.height - 1.0 - FIRST;
         let mut cards = Vec::new();
-        if detail <= 1.0 {
-            let bands = ((span / SPACING).round() as usize).max(2);
-            for band in 0..=bands {
-                let up = band as f32 / bands as f32;
-                let ring = self.width_at(up);
-                let round = ((std::f32::consts::TAU * ring / SPACING).round() as usize).max(3);
-                let turn = hash(x + band as i64, z, 10) * std::f32::consts::TAU;
-                for k in 0..round {
-                    let h = |salt: u32| hash(x + k as i64 * 31, z + band as i64 * 17, salt);
-                    let angle = turn + (k as f32 + (h(12) - 0.5) * 0.6) * std::f32::consts::TAU / round as f32;
-                    let (sin, cos) = libm::sincosf(angle);
-                    let out = Vec3::new(cos, 0.0, sin);
-                    let lift = (h(13) - 0.5) * SPACING * 0.6;
-                    let up_at = (up + lift / span).clamp(0.0, 1.0);
-                    // the surface's facing: out round the stem, more up toward the top as it rounds over
-                    let surface = (out + Vec3::Y * (up_at - 0.4).max(0.0) * 1.6).normalize();
-                    let stray = (Vec3::new(h(14), h(15), h(16)) - 0.5) * 2.0 * STRAY;
-                    cards.push(ThicketCard {
-                        centre: self.base + out * self.width_at(up_at) * SIT * (1.0 + (h(17) - 0.5) * 2.0 * LUMP) + Vec3::Y * (FIRST + span * up_at),
-                        facing: (surface + stray).normalize(),
-                        shading: (surface + Vec3::Y * LIGHT_UP).normalize(),
-                        size: (CARD_SIZE.0 + (CARD_SIZE.1 - CARD_SIZE.0) * h(11)).max(least),
-                        shade: FOOT_SHADE + (1.0 - FOOT_SHADE) * up_at + (h(18) - 0.5) * 2.0 * SHADE_WANDER,
-                    });
-                }
+        let card = |centre: Vec3, out: Vec3, up: f32, size: f32, salt: (i64, i64)| {
+            let h = |s: u32| self.h(salt.0, salt.1, s);
+            let surface = (out + Vec3::Y * (0.2 + 0.8 * up * up)).normalize();
+            let stray = (Vec3::new(h(14), h(15), h(16)) - 0.5) * 2.0 * STRAY;
+            ThicketCard {
+                centre,
+                facing: (surface + stray).normalize(),
+                shading: (surface + Vec3::Y * LIGHT_UP).normalize(),
+                size: size.max(least),
+                shade: FOOT_SHADE + (1.0 - FOOT_SHADE) * up + (h(18) - 0.5) * 2.0 * SHADE_WANDER,
             }
-            // the core, crossed so it fills from every side, lit from above so it reads as shadow, not a sheet
-            let core = (self.height * 0.45).ceil() as usize;
-            for k in 0..core {
-                let up = (k as f32 + 0.5) / core as f32;
-                let (sin, cos) = libm::sincosf(hash(x, z + k as i64, 19) * std::f32::consts::TAU);
-                cards.push(ThicketCard {
-                    centre: self.base + Vec3::Y * (FIRST + span * up),
-                    facing: Vec3::new(cos, 0.0, sin),
-                    shading: Vec3::Y,
-                    size: (self.width_at(up) * 1.4).max(least),
-                    shade: CORE_SHADE,
-                });
+        };
+        if detail > 1.0 {
+            for (layer, up) in COARSE_UPS.into_iter().enumerate() {
+                let (sin, cos) = libm::sincosf(self.h(layer as i64, 1, 10) * std::f32::consts::TAU);
+                let out = Vec3::new(cos, 0.0, sin);
+                let mut c = card(self.base + out * self.radius * 0.4 + Vec3::Y * self.height * up, out, up, self.radius * COARSE_SIZE, (layer as i64, 1));
+                c.facing = (out + Vec3::Y * TIP_UP).normalize();
+                cards.push(c);
             }
-        } else {
-            let (ups, round): (Vec<f32>, usize) = if detail < 4.0 { (vec![0.3, 0.75], 2) } else { (vec![0.5], 2) };
-            for (layer, up) in ups.into_iter().enumerate() {
-                let turn = hash(x + layer as i64, z, 10) * std::f32::consts::TAU;
-                for k in 0..round {
-                    let (sin, cos) = libm::sincosf(turn + k as f32 * std::f32::consts::TAU / round as f32);
-                    let out = Vec3::new(cos, 0.0, sin);
-                    cards.push(ThicketCard {
-                        centre: self.base + out * self.width_at(up) * 0.5 + Vec3::Y * (FIRST + span * up),
-                        facing: (out + Vec3::Y * TIP_UP).normalize(),
-                        shading: (out + Vec3::Y * LIGHT_UP).normalize(),
-                        size: (CARD_SIZE.1 * 1.2).max(least),
-                        shade: FOOT_SHADE + (1.0 - FOOT_SHADE) * up,
-                    });
-                }
+            return cards;
+        }
+        for (k, stem) in self.stems().into_iter().enumerate() {
+            let clumps = ((stem.height * (1.0 - LEAVES_FROM) / CLUMP_STEP).round() as usize).max(1);
+            for j in 0..=clumps {
+                let t = LEAVES_FROM + (1.0 - LEAVES_FROM) * j as f32 / clumps as f32;
+                let h = |s: u32| self.h(k as i64 * 31 + j as i64, 5, s);
+                let on = stem.foot + Vec3::new(stem.lean.x, 0.0, stem.lean.y) * t * t + Vec3::Y * stem.height * t;
+                let (sin, cos) = libm::sincosf((h(12) - 0.5) * 2.4 + stem.lean.y.atan2(stem.lean.x));
+                let out = Vec3::new(cos, 0.0, sin);
+                let reach = CLUMP_OUT.0 + (CLUMP_OUT.1 - CLUMP_OUT.0) * h(13);
+                let up = (on.y - self.base.y) / self.height;
+                cards.push(card(on + out * reach, out, up, CARD_SIZE.0 + (CARD_SIZE.1 - CARD_SIZE.0) * h(11), (k as i64 * 31 + j as i64, 5)));
             }
         }
-        // a cap facing up, so the top isn't open from a hill
-        cards.push(ThicketCard {
-            centre: self.base + Vec3::Y * (self.height - 0.8),
-            facing: Vec3::new(0.3, 1.0, 0.2).normalize(),
-            shading: Vec3::Y,
-            size: (CARD_SIZE.1 * 0.8).max(least),
-            shade: 1.0,
-        });
+        // a crown over the stems' tops, so the plant ends in leaves and not in bare tips
+        for k in 0..CROWN {
+            let h = |s: u32| self.h(k as i64, 9, s);
+            let (sin, cos) = libm::sincosf(h(12) * std::f32::consts::TAU);
+            let out = Vec3::new(cos, 0.0, sin);
+            let centre = self.base + out * self.radius * (0.3 + 0.4 * h(13)) + Vec3::Y * (self.height - 0.4 - 0.8 * h(17));
+            cards.push(card(centre, out, 1.0, CARD_SIZE.1, (k as i64, 9)));
+        }
         cards
     }
 }
@@ -197,19 +201,24 @@ impl Thicket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::math::Vec2;
 
     #[test]
-    fn a_thickets_cards_fill_its_height_and_stay_within_its_reach() {
-        let thicket = Thicket { base: Vec3::new(10.5, 60.0, -3.5), height: 11.0, radius: 2.2, tint: TINT, rank: 0.3 };
-        let cards = thicket.cards(1.0, 0.0);
-        assert!(cards.len() >= 16, "{}", cards.len());
-        let (low, high) = cards.iter().fold((f32::MAX, f32::MIN), |(l, h), c| (l.min(c.centre.y), h.max(c.centre.y)));
-        assert!(low - 60.0 <= FIRST + 1e-4 && high - 60.0 >= thicket.height - 1.0, "{low} {high}");
-        for card in &cards {
-            let across = Vec2::new(card.centre.x - thicket.base.x, card.centre.z - thicket.base.z).length() + card.size * 0.5 * 1.3;
-            assert!(across <= THICKET_REACH as f32, "{across}");
+    fn a_plants_stems_hold_its_leaves_up_its_height_and_all_stay_within_its_reach() {
+        for seed in 0..40 {
+            let thicket = Thicket { base: Vec3::new(10.5 + seed as f32 * 2.0, 60.0, -3.5), height: 12.0, radius: RADIUS.1, tint: TINT, rank: 0.3 };
+            let (stems, cards) = (thicket.stems(), thicket.cards(1.0, 0.0));
+            assert!((STEMS.0..=STEMS.1).contains(&stems.len()), "{}", stems.len());
+            assert!(stems.iter().all(|s| s.height < thicket.height && s.radius > 0.0));
+            let high = cards.iter().map(|c| c.centre.y - 60.0).fold(f32::MIN, f32::max);
+            assert!(high >= thicket.height - 1.5, "the leaves stop at {high}");
+            let across = |at: Vec3, by: f32| Vec2::new(at.x - thicket.base.x, at.z - thicket.base.z).length() + by;
+            for card in &cards {
+                assert!(across(card.centre, card.size * 0.5 * 1.3) <= THICKET_REACH as f32, "a card reaches {}", across(card.centre, card.size * 0.65));
+            }
+            for stem in &stems {
+                assert!(across(stem.foot + Vec3::new(stem.lean.x, 0.0, stem.lean.y), stem.radius) <= THICKET_REACH as f32);
+            }
+            assert!(thicket.cards(4.0, 6.0).len() < cards.len());
         }
-        assert!(thicket.cards(4.0, 6.0).len() < cards.len());
     }
 }

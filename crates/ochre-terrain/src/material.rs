@@ -976,7 +976,6 @@ mod tests {
             (Tile::SeedGrass, 0.5),
             (Tile::FeatherGrass, 0.62),
             (Tile::Fern, 0.3),
-            (Tile::Shrub, 0.27),
         ] {
             assert!(tile.tinted());
             let layer = foliage(tile);
@@ -992,6 +991,28 @@ mod tests {
                 "{tile:?} averages {got}, the tint assumes {mean}"
             );
         }
+    }
+
+    #[test]
+    fn test_a_shrubs_leaves_are_grey_at_the_mean_the_tint_assumes_over_woody_stems_that_keep_their_brown() {
+        let layer = foliage(Tile::Shrub);
+        let lin = |p: &image::Rgba<u8>| -> [f32; 3] { let c: LinearRgba = Srgba::rgb_u8(p[0], p[1], p[2]).into(); [c.red, c.green, c.blue] };
+        let (mut grey, mut brown) = (vec![], 0);
+        for p in layer.pixels().filter(|p| p[3] >= 128) {
+            let c = lin(p);
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            // as `stem_tint` reads them: under 0.1 saturation takes the tint, over 0.3 keeps its colour
+            let saturation = (hi - lo) / hi.max(1e-3);
+            if saturation < 0.1 {
+                grey.push(c[1]);
+            } else if saturation > 0.3 && c[0] > c[2] {
+                brown += 1;
+            }
+        }
+        let mean = grey.iter().sum::<f32>() / grey.len() as f32;
+        assert!((mean - 0.27).abs() < 0.015, "a shrub's leaves average {mean}, the tint assumes 0.27");
+        assert!(brown > grey.len() / 20, "a shrub's stems are {brown} brown texels against {} of leaves", grey.len());
+        assert!(Tile::stem_tinted_flora() >> (Tile::Shrub as u8 - Tile::FIRST_FLORA as u8) & 1 == 1, "the shader must keep the stems' brown");
     }
 
     #[test]

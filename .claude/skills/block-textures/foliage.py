@@ -302,25 +302,42 @@ def leaf(cv, x, y, length, width, angle, tone, rgb=None):
     cv.ellipse(x + np.cos(angle) * length / 2, y + np.sin(angle) * length / 2, length / 2, width / 2, colour, angle=angle, steps=22)
 
 
+SHRUB_STEM = (58, 46, 36)  # a woody brown, kept as drawn while the climate tints the leaves
+
+
+def branch(rng, cv, x, y, angle, length, width, depth, tips):
+    """A woody stem from (x, y) up along `angle`, forking `depth` more times; its tips and upper joints go in `tips`."""
+    bend = rng.uniform(-0.25, 0.25) * length
+    x1, y1 = x + np.cos(angle) * length, y + np.sin(angle) * length
+    tone = lambda f: tuple(int(c * f) for c in SHRUB_STEM)
+    stroke(cv, x, y, x1, y1, bend, width, width * 0.7, 0, 0, rgb=(tone(0.8), tone(1.05)))
+    tips.append((x1, y1, angle, depth))
+    if depth > 0:
+        for side in (-1, 1):
+            branch(rng, cv, x1, y1, angle + side * rng.uniform(0.2, 0.42), length * rng.uniform(0.55, 0.75), width * 0.7, depth - 1, tips)
+
+
 def shrub(rng, cv):
-    """A dome of leaves: fanned out from the middle, dark deep in and low down, light at the tips and top."""
-    cx, cy, rx, ry = 256, 325, 200, 188
-    for _ in range(3):  # woody stems under the leaves
-        x = cx + rng.uniform(-50, 50)
-        stroke(cv, x, 511, x + rng.uniform(-25, 25), 430, rng.uniform(-12, 12), 14, 8, 50, 76)
-    cv.ellipse(cx, cy + 30, rx * 0.7, ry * 0.75, (44, 44, 44))  # the shade deep inside, so the middle isn't hollow
-    spots = []
-    while len(spots) < 300:
-        x, y = rng.uniform(-1, 1), rng.uniform(-1, 1)
-        if x * x + y * y <= 1 and y < 0.82:
-            spots.append((x, y))
-    # back to front: low and inner first, so the light outer leaves lie over the dark inner ones
-    spots.sort(key=lambda p: -(p[1] * 0.7 - (p[0] ** 2 + p[1] ** 2) * 0.5))
-    for x, y in spots:
-        out = np.arctan2(y * 0.9 - 0.3, x)  # outward and up from the dome's heart
-        edge = min(np.hypot(x, y), 1.0)
-        tone = 78 + 86 * (0.5 - y * 0.5) + 44 * edge + rng.uniform(-16, 16)
-        leaf(cv, cx + x * rx, cy + y * ry, rng.uniform(42, 68), rng.uniform(15, 24), out + rng.uniform(-0.7, 0.7), tone)
+    """A woody bush: thin stems fanning up from its foot and forking, with clumps of leaves along their upper parts and tips, gaps low down where the stems show."""
+    tips = []
+    for k in range(6):
+        a = -np.pi / 2 + (k - 2.5) * 0.2 + rng.uniform(-0.08, 0.08)
+        branch(rng, cv, 256 + rng.uniform(-30, 30), 506, a, rng.uniform(170, 215), 5.0, 2, tips)
+    # back to front by depth into the bush, so nearer, lighter clumps lie over the darker ones behind
+    clumps = []
+    for x, y, angle, depth in tips:
+        n = 14 if depth == 0 else 9
+        for _ in range(n):
+            r = rng.uniform(0, 30 if depth == 0 else 20)
+            t = rng.uniform(0, 2 * np.pi)
+            clumps.append((x + np.cos(t) * r, y + np.sin(t) * r * 0.8, angle, rng.uniform(0, 1)))
+    clumps.sort(key=lambda c: c[3])
+    for x, y, angle, near in clumps:
+        if y > 470:
+            continue
+        up = 1 - (y - 60) / 410  # lighter up the bush, as the sky lights its top
+        tone = 70 + 70 * up + 46 * near + rng.uniform(-14, 14)
+        leaf(cv, x, y, rng.uniform(30, 50), rng.uniform(12, 19), angle + rng.uniform(-1.2, 1.2), tone)
 
 
 HEATH_LEAF, HEATH_STEM, HEATH_FLOWER = (104, 56, 44), (69, 37, 29), (150, 81, 63)  # a deep reddish brown, muted as a tundra's scrub is
@@ -353,8 +370,9 @@ def heath(rng, cv):
 
 
 DRAW = {"TallGrass": tall_grass, "Fern": fern, "Poppy": poppy, "Dandelion": dandelion, "ShortGrass": short_grass, "SeedGrass": seed_grass, "Shrub": shrub, "Heath": heath, "FeatherGrass": feather_grass, "SteppeFlower": steppe_flower}
-STEMMED = {"Poppy", "Dandelion", "SteppeFlower"}  # coloured heads over greyscale stems and leaves, which the climate tints
-GREY = {"TallGrass": GRASS_MEAN, "Fern": FERN_MEAN, "ShortGrass": GRASS_MEAN, "SeedGrass": GRASS_MEAN, "Shrub": SHRUB_MEAN, "FeatherGrass": FEATHER_MEAN}
+STEMMED = {"Poppy", "Dandelion", "SteppeFlower", "Shrub"}  # coloured heads over greyscale stems and leaves, which the climate tints
+GREY = {"TallGrass": GRASS_MEAN, "Fern": FERN_MEAN, "ShortGrass": GRASS_MEAN, "SeedGrass": GRASS_MEAN, "FeatherGrass": FEATHER_MEAN}
+STEM_MEAN = {"Shrub": SHRUB_MEAN}  # a stemmed plant's grey parts levelled to this rather than the grass's
 
 
 def file_name(tile):
@@ -377,17 +395,17 @@ def flora(name, seed, paint):
         grey = level(grey, alpha > 0.5, GREY[name])
         rgb = bleed(np.repeat(grey[..., None], 3, -1), alpha)
     if name in STEMMED:
-        rgb = level_stems(rgb, alpha)
+        rgb = level_stems(rgb, alpha, STEM_MEAN.get(name, GRASS_MEAN))
     return np.dstack([rgb, alpha * 255]).round().clip(0, 255).astype(np.uint8)
 
 
-def level_stems(rgb, alpha):
-    """The greyscale texels (a saturation under 0.1 or so, as `stem_tint` reads them) averaging `GRASS_MEAN` in linear light, so the grass's tint colours them as it does the grass."""
+def level_stems(rgb, alpha, mean=GRASS_MEAN):
+    """The greyscale texels (a saturation under 0.1 or so, as `stem_tint` reads them) averaging `mean` in linear light, so the grass's tint colours them as it does the grass."""
     lin = linear(rgb / 255)
     hi, lo = lin.max(-1), lin.min(-1)
     grey = 1 - smooth((hi - lo) / np.maximum(hi, 1e-3), 0.1, 0.3)
     solid = (alpha > 0.5) & (grey > 0.99)
-    factor = GRASS_MEAN / lin[solid].mean()
+    factor = mean / lin[solid].mean()
     lin = lin * (1 + (factor - 1) * grey)[..., None]
     return bleed(np.clip(srgb(np.clip(lin, 0, 1)) * 255, 0, 255), alpha)
 

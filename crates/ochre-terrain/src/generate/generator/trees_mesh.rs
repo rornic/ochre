@@ -340,6 +340,7 @@ pub(super) fn card(world: IVec3, middle: Vec3, open: Vec3, crown: Crown, scale: 
 
 // How many sides a far tree's shapes have, seen from too far for more to count.
 const FAR_SIDES: usize = 8;
+const THIN_STEM: f32 = 0.15;
 
 // One ring of a far trunk: its middle and its radii across x and z.
 #[derive(Clone, Copy)]
@@ -372,6 +373,8 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     let BoxShape::Trunk { lean, radius } = tree_box.shape else {
         return;
     };
+    // a stem thinner than this many blocks reads as round with four sides
+    let sides = if radius * cell < THIN_STEM { 4 } else { FAR_SIDES };
     // three rings so the bow shows, narrowing a little up the trunk, and a cap on its top
     let rings: Vec<FarRing> = [0.0f32, 0.5, 1.0]
         .map(|t| {
@@ -392,22 +395,22 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     for ring in &rings {
         // painted textures take blocks: round by arc length, and up from the shape's foot
         let round = blocks(TAU * 0.5 * (ring.radius.x + ring.radius.y));
-        for k in 0..=FAR_SIDES {
-            let (sin, cos) = libm::sincosf(k as f32 / FAR_SIDES as f32 * TAU);
+        for k in 0..=sides {
+            let (sin, cos) = libm::sincosf(k as f32 / sides as f32 * TAU);
             let at = ring.centre + Vec3::new(cos * ring.radius.x, 0.0, sin * ring.radius.y);
             let normal = Vec3::new(cos, 0.0, sin);
             vertices.push((
                 at,
                 normal,
-                [k as f32 / FAR_SIDES as f32 * round, blocks(at.y - min.y)],
+                [k as f32 / sides as f32 * round, blocks(at.y - min.y)],
                 // the near trunk's sides at their mean tone, so it doesn't pale where the far one takes over
                 (tint * between(FACET_TONE, 0.5)).extend(side).to_array(),
             ));
         }
     }
-    let across = FAR_SIDES as u32 + 1;
+    let across = sides as u32 + 1;
     for i in 0..rings.len() as u32 - 1 {
-        for k in 0..FAR_SIDES as u32 {
+        for k in 0..sides as u32 {
             let (a, c) = (i * across + k, (i + 1) * across + k);
             triangles.push([a, c, a + 1]);
             triangles.push([a + 1, c, c + 1]);
@@ -417,7 +420,7 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     let ring = rings.len() as u32 - 1;
     let hub = vertices.len() as u32;
     vertices.push((top, Vec3::Y, [0.0, blocks(top.y - min.y)], colour(end)));
-    for k in 0..FAR_SIDES as u32 {
+    for k in 0..sides as u32 {
         triangles.push([hub, ring * across + k, ring * across + k + 1]);
     }
     buffers.push_double_sided_mesh(&vertices, light, &triangles);

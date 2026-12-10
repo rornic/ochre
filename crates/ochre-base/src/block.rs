@@ -379,9 +379,9 @@ impl Tile {
         matches!(self, Tile::Poppy | Tile::Dandelion | Tile::SteppeFlower)
     }
 
-    // The flora sprites that are `stem_tinted`, a bit each from the first flora's cell up.
+    // The flora sprites whose coloured texels keep their colour under the tint, a bit each from the first flora's cell up: the `stem_tinted` flowers' heads, and the shrub's woody stems under its tinted leaves.
     pub fn stem_tinted_flora() -> u32 {
-        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
+        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower, Tile::Shrub].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
     }
 
     // The first of the flora sprites, which run up to the game blocks' tiles, see `BlockType::is_flora`.

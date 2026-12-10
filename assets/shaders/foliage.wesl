@@ -101,6 +101,9 @@ const CARPET_FADE_BAND: f32 = 4.0;
 // How far a pressed clump's tip leans away and drops, as shares of its height.
 const PART_LEAN: f32 = 1.2;
 const PART_FLATTEN: f32 = 0.75;
+// needs feel check: a woody bush leans this share of a stem's way round a body and lies down this share of it, as its stems hold it up
+const WOODY_LEAN: f32 = 0.3;
+const WOODY_FLATTEN: f32 = 0.1;
 
 // How far a pressed clump is lifted toward white at its tip and, less, its root, showing its paler underside, at full press.
 const TRODDEN_PALE: f32 = 0.3;
@@ -133,7 +136,7 @@ fn trodden_tint(tint: vec3<f32>, press: f32, bend: f32) -> vec3<f32> {
 
 // How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader,
 // and by `trodden`'s `press`.
-fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>) -> vec3<f32> {
+fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>, woody: bool) -> vec3<f32> {
     var push = vec2<f32>(0.0);
     var flattened = press.x;
     push += press.yz * press.x;
@@ -150,7 +153,8 @@ fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>) -> vec3<f3
     }
     push /= max(length(push), 1.0);
     // by the square of how far up, so a clump of several segments curves away rather than tipping over straight
-    return vec3<f32>(push.x * PART_LEAN, -flattened * PART_FLATTEN, push.y * PART_LEAN) * bend * bend * height;
+    let give = select(vec2<f32>(PART_LEAN, PART_FLATTEN), vec2<f32>(PART_LEAN * WOODY_LEAN, PART_FLATTEN * WOODY_FLATTEN), woody);
+    return vec3<f32>(push.x * give.x, -flattened * give.y, push.y * give.x) * bend * bend * height;
 }
 
 fn is_carpet(uv: vec2<f32>) -> bool {
@@ -192,7 +196,9 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
         }
         at.y -= shrink * bend * height;
         if !fades_in(uv) {
-            at += parted(world, bend, height, press) * (1.0 - shrink);
+            // a shrub's cell is the first big flora's
+            let woody = i32(floor(vertex_alpha + 0.5)) == i32(constants::FIRST_BIG_FLORA_CELL);
+            at += parted(world, bend, height, press, woody) * (1.0 - shrink);
         }
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
