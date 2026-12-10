@@ -352,16 +352,16 @@ struct FarRing {
 pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec3, cell: f32, light: f32) {
     let (min, max) = (tree_box.min, tree_box.max);
     let (centre, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    if let BoxShape::Card { facing } = tree_box.shape {
+    if let BoxShape::Card { facing, shading } = tree_box.shape {
         // one of a far crown's few cards, in a fan like a near one, hashed by where it is
         let world = (centre * 16.0).as_ivec3();
         let (right, up) = card_frame(facing, hash01(world, 95));
         let outline = card_outline(world, centre, right, up, half.x);
         let colour = tint.extend(tree_box.block.tile(Face::Side).atlas_cell()).to_array();
-        let mut vertices = vec![(centre, facing, [0.0, 0.0], colour)];
+        let mut vertices = vec![(centre, shading, [0.0, 0.0], colour)];
         for corner in outline {
             let from = corner - centre;
-            vertices.push((corner, facing, [from.dot(right) * cell, from.dot(up) * cell], colour));
+            vertices.push((corner, shading, [from.dot(right) * cell, from.dot(up) * cell], colour));
         }
         let triangles: Vec<[u32; 3]> = (0..RIM as u32)
             .map(|k| [0, 1 + k, 1 + (k + 1) % RIM as u32])

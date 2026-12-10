@@ -2,7 +2,7 @@
 
 use crate::generate::trees::TreeGround;
 use crate::grass::tall_scrub_in;
-use bevy::math::{I64Vec2, Vec2, Vec3};
+use bevy::math::{I64Vec2, Vec3};
 use ochre_base::terrain_source::TerrainSource;
 
 // One thicket may stand in each cell of this many blocks, at a hashed column in it.
@@ -81,56 +81,114 @@ fn thicket_at(noise: &dyn TerrainSource, ground: &mut impl TreeGround, x: i64, z
     })
 }
 
-/// One leaf card of a thicket: its middle, the way it faces, and its width across, all in world blocks.
+/// One leaf card of a thicket: its middle, the way it faces, the way it's lit from, its width across in world blocks, and how dark it is.
 #[derive(Clone, Copy, Debug)]
 pub struct ThicketCard {
     pub centre: Vec3,
     pub facing: Vec3,
+    pub shading: Vec3,
     pub size: f32,
+    pub shade: f32,
 }
 
-// Leaves from this far up the stem, in layers this far apart in blocks at full detail, with this many cards round each.
+// Leaves from this far up the stem; at full detail cards this far apart in blocks over the surface, as wide as a near crown's.
 const FIRST: f32 = 1.0;
-const LAYER: f32 = 1.6;
-const ROUND: usize = 3;
-const CARD_SIZE: (f32, f32) = (2.6, 3.4);
-// How much narrower the top layer's cards are than the bottom's, and how far up a card tips.
-const TAPER: f32 = 0.25;
+const SPACING: f32 = 1.5;
+const CARD_SIZE: (f32, f32) = (2.0, 2.7);
+// Its outline is a vase: this share of the radius at the foot, full from this far up, drawn in over the top this share of its height.
+const FOOT: f32 = 0.45;
+const FULL_AT: f32 = 0.55;
+const CROWN: f32 = 0.3;
+// Each card's radius strays this much either way so the outline is lumpy, and its centre sits this share of it out.
+const LUMP: f32 = 0.18;
+const SIT: f32 = 0.78;
+// Facing strays this much off the surface's, lighting leans this much up, and cards darken to this at the foot, straying this much.
+const STRAY: f32 = 0.45;
+const LIGHT_UP: f32 = 0.35;
+const FOOT_SHADE: f32 = 0.62;
+const SHADE_WANDER: f32 = 0.08;
+// The core: crossed cards this dark up the stem, so no gap between the outer cards shows the far side.
+const CORE_SHADE: f32 = 0.5;
+// Coarser cells: two rows of two and then one, as the far trees' crowns have fewer cards, tipped up this much.
 const TIP_UP: f32 = 0.2;
-// How far out from the stem a layer's cards stand, as shares of the radius from the foot to the top, so it opens like a vase.
-const SPREAD: (f32, f32) = (0.35, 1.0);
 
 impl Thicket {
+    // Its radius `up` (0 at the first leaves, 1 at the top) of the way up, before lumps.
+    fn width_at(&self, up: f32) -> f32 {
+        let rise = (up / FULL_AT).min(1.0);
+        let rise = FOOT + (1.0 - FOOT) * rise * (2.0 - rise);
+        let over = ((up - (1.0 - CROWN)) / CROWN).max(0.0);
+        self.radius * rise * libm::sqrtf((1.0 - over * over).max(0.15))
+    }
+
     /// Its leaf cards for cells `detail` blocks wide (1 at full detail), none narrower than `least`.
     pub fn cards(&self, detail: f32, least: f32) -> Vec<ThicketCard> {
         let (x, z) = (self.base.x.floor() as i64, self.base.z.floor() as i64);
-        let layers = (((self.height - 1.0 - FIRST) / LAYER).floor() as usize).max(1);
-        // once a cell is wider than a block, two rows of two and then one, as the far trees' crowns have fewer cards
-        let (ups, round): (Vec<f32>, usize) = match detail {
-            d if d <= 1.0 => ((0..=layers).map(|l| l as f32 / layers as f32).collect(), ROUND),
-            d if d < 4.0 => (vec![0.3, 0.75], ROUND - 1),
-            _ => (vec![0.5], ROUND - 1),
-        };
-        let mut cards = Vec::with_capacity(ups.len() * round + 1);
-        for (layer, up) in ups.into_iter().enumerate() {
-            let y = FIRST + (self.height - 1.0 - FIRST) * up;
-            let turn = hash(x + layer as i64, z, 10) * std::f32::consts::TAU;
-            for k in 0..round {
-                let (sin, cos) = libm::sincosf(turn + k as f32 * std::f32::consts::TAU / round as f32);
-                let out = Vec2::new(cos, sin);
-                let size = (CARD_SIZE.0 + (CARD_SIZE.1 - CARD_SIZE.0) * hash(x + k as i64, z + layer as i64, 11)) * (1.0 - TAPER * up);
+        let span = self.height - 1.0 - FIRST;
+        let mut cards = Vec::new();
+        if detail <= 1.0 {
+            let bands = ((span / SPACING).round() as usize).max(2);
+            for band in 0..=bands {
+                let up = band as f32 / bands as f32;
+                let ring = self.width_at(up);
+                let round = ((std::f32::consts::TAU * ring / SPACING).round() as usize).max(3);
+                let turn = hash(x + band as i64, z, 10) * std::f32::consts::TAU;
+                for k in 0..round {
+                    let h = |salt: u32| hash(x + k as i64 * 31, z + band as i64 * 17, salt);
+                    let angle = turn + (k as f32 + (h(12) - 0.5) * 0.6) * std::f32::consts::TAU / round as f32;
+                    let (sin, cos) = libm::sincosf(angle);
+                    let out = Vec3::new(cos, 0.0, sin);
+                    let lift = (h(13) - 0.5) * SPACING * 0.6;
+                    let up_at = (up + lift / span).clamp(0.0, 1.0);
+                    // the surface's facing: out round the stem, more up toward the top as it rounds over
+                    let surface = (out + Vec3::Y * (up_at - 0.4).max(0.0) * 1.6).normalize();
+                    let stray = (Vec3::new(h(14), h(15), h(16)) - 0.5) * 2.0 * STRAY;
+                    cards.push(ThicketCard {
+                        centre: self.base + out * self.width_at(up_at) * SIT * (1.0 + (h(17) - 0.5) * 2.0 * LUMP) + Vec3::Y * (FIRST + span * up_at),
+                        facing: (surface + stray).normalize(),
+                        shading: (surface + Vec3::Y * LIGHT_UP).normalize(),
+                        size: (CARD_SIZE.0 + (CARD_SIZE.1 - CARD_SIZE.0) * h(11)).max(least),
+                        shade: FOOT_SHADE + (1.0 - FOOT_SHADE) * up_at + (h(18) - 0.5) * 2.0 * SHADE_WANDER,
+                    });
+                }
+            }
+            // the core, crossed so it fills from every side, lit from above so it reads as shadow, not a sheet
+            let core = (self.height * 0.45).ceil() as usize;
+            for k in 0..core {
+                let up = (k as f32 + 0.5) / core as f32;
+                let (sin, cos) = libm::sincosf(hash(x, z + k as i64, 19) * std::f32::consts::TAU);
                 cards.push(ThicketCard {
-                    centre: self.base + Vec3::new(out.x, 0.0, out.y) * (self.radius * (SPREAD.0 + (SPREAD.1 - SPREAD.0) * up)) + Vec3::Y * y,
-                    facing: Vec3::new(out.x, TIP_UP, out.y).normalize(),
-                    size: size.max(least),
+                    centre: self.base + Vec3::Y * (FIRST + span * up),
+                    facing: Vec3::new(cos, 0.0, sin),
+                    shading: Vec3::Y,
+                    size: (self.width_at(up) * 1.4).max(least),
+                    shade: CORE_SHADE,
                 });
+            }
+        } else {
+            let (ups, round): (Vec<f32>, usize) = if detail < 4.0 { (vec![0.3, 0.75], 2) } else { (vec![0.5], 2) };
+            for (layer, up) in ups.into_iter().enumerate() {
+                let turn = hash(x + layer as i64, z, 10) * std::f32::consts::TAU;
+                for k in 0..round {
+                    let (sin, cos) = libm::sincosf(turn + k as f32 * std::f32::consts::TAU / round as f32);
+                    let out = Vec3::new(cos, 0.0, sin);
+                    cards.push(ThicketCard {
+                        centre: self.base + out * self.width_at(up) * 0.5 + Vec3::Y * (FIRST + span * up),
+                        facing: (out + Vec3::Y * TIP_UP).normalize(),
+                        shading: (out + Vec3::Y * LIGHT_UP).normalize(),
+                        size: (CARD_SIZE.1 * 1.2).max(least),
+                        shade: FOOT_SHADE + (1.0 - FOOT_SHADE) * up,
+                    });
+                }
             }
         }
         // a cap facing up, so the top isn't open from a hill
         cards.push(ThicketCard {
             centre: self.base + Vec3::Y * (self.height - 0.8),
             facing: Vec3::new(0.3, 1.0, 0.2).normalize(),
-            size: (CARD_SIZE.1 * (1.0 - TAPER)).max(least),
+            shading: Vec3::Y,
+            size: (CARD_SIZE.1 * 0.8).max(least),
+            shade: 1.0,
         });
         cards
     }
@@ -139,6 +197,7 @@ impl Thicket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::Vec2;
 
     #[test]
     fn a_thickets_cards_fill_its_height_and_stay_within_its_reach() {

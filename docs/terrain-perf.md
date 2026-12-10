@@ -1219,3 +1219,5 @@ GPU passes, measured as before (the patch at 16000, -11989, facing south, a thic
 | thickets | 13.3, 16.9, 11.5, 13.1 ms | 3.0, 2.9, 2.6, 2.7 | 1.4, 1.9, 1.2, 1.1 | 3.9, 4.7, 3.4, 3.9 |
 
 The bushes' two runs agree closely and every thicket run is above them, so the thickets likely cost about 0.5 to 1.5 ms in the shadow pass and 0.3 to 1 ms in the prepass at this view: the cutout leaf cards through the cascades and depth. The totals swing too much to give one number. Xvfb isn't a real display.
+
+The first thickets read as flat cards pasted together: three big cards to a ring, each lit flat by its own facing, with gaps to the far side. Now each is about 50 near-crown-sized cards over a lumpy vase, lit by the surface's normal (`BoxShape::Card`'s `shading`), darker toward the foot, round a dark crossed core. In the forest chunk vertices go from 792,234 to 841,955 (+6.3%, +11% over bushes alone). LOD levels draw the same cards as before, so they don't change.
