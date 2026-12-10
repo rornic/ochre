@@ -112,7 +112,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let swaying = swayed(out.world_position.xyz, vertex.color.a, vertex.uv, coarse, view_bindings::globals.time, press);
     // bent where it's drawn, so shadows and fog are looked up where it's seen
     out.world_position = vec4<f32>(curved(swaying), 1.0);
-    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(vertex.uv.y, 0.0, 1.0)), vertex.color.a);
+    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(card_uv(vertex.uv).y, 0.0, 1.0)), vertex.color.a);
     out.position = position_world_to_clip(out.world_position.xyz);
     // a mesh fading out sits a little farther than it is, so what replaces it wins where they coincide
     out.position.z *= 1.0 - material_fade.z;

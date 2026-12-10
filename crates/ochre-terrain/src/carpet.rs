@@ -14,6 +14,7 @@ use bevy::{
     time::Time,
     math::{Vec2, Vec3},
     mesh::{Mesh, Mesh3d},
+    light::NotShadowCaster,
     pbr::MeshMaterial3d,
     platform::collections::HashMap,
     tasks::{futures, AsyncComputeTaskPool, Task},
@@ -22,15 +23,15 @@ use bevy::{
 
 use crate::chunk::{ChunkCoordinate, CHUNK_SIZE};
 use crate::curvature::{Curvature, PARTINGS};
-use crate::generate::generator::{carpet_mesh, CarpetGround, CARPET_REACH};
+use crate::generate::generator::{carpet_mesh, scrub_cards_mesh, CarpetGround, CARPET_REACH, SCRUB_CARD_REACH};
 use crate::material::ChunkMaterial;
 use crate::trodden::{StampMode, TroddenField};
 use crate::world::World;
 
-// A chunk's carpet is built once any of it could be within `CARPET_REACH` of the camera, and dropped a margin past that.
+// A chunk's carpet is built once any of it could be within its layer's reach of the camera, and dropped a margin past that.
 const BUILD_MARGIN: f32 = CHUNK_SIZE as f32;
 const DROP_MARGIN: f32 = 2.0 * CHUNK_SIZE as f32;
-// Most carpets building at once, so a teleport doesn't hold up the chunks' own meshing.
+// Most carpets building at once in each layer, so a teleport doesn't hold up the chunks' own meshing.
 const MOST_TASKS: usize = 8;
 // How long a pressed patch takes to spring back once nothing presses it, in seconds.
 const SPRING: f32 = 2.4;
@@ -55,21 +56,32 @@ pub struct CarpetClearings(pub Vec<(Vec3, f32)>);
 #[derive(Resource, Default)]
 pub(crate) struct Presses(Vec<(Vec2, f32, f32)>);
 
+// One mesh a chunk built from its carpet's ground: the carpet itself near the camera, or scrub's middle cards further out.
+#[derive(Default)]
+struct Layer {
+    drawn: HashMap<ChunkCoordinate, Entity>,
+    building: HashMap<ChunkCoordinate, Task<Option<Mesh>>>,
+    // drawn meshes a clearing has changed over since they were built
+    stale: Vec<ChunkCoordinate>,
+}
+
+type Build = fn(&CarpetGround, &dyn ochre_base::terrain_source::TerrainSource, &[(Vec3, f32)]) -> Option<Mesh>;
+
+// Each layer's reach, how it's built and whether it casts a shadow.
+const LAYERS: [(f32, Build, bool); 2] = [(CARPET_REACH, carpet_mesh, true), (SCRUB_CARD_REACH, scrub_cards_mesh, false)];
+
 #[derive(Resource)]
 pub struct CarpetLoader {
     material: Handle<ChunkMaterial>,
     ground: HashMap<ChunkCoordinate, Arc<CarpetGround>>,
-    drawn: HashMap<ChunkCoordinate, Entity>,
-    building: HashMap<ChunkCoordinate, Task<Option<Mesh>>>,
-    // drawn carpets a clearing has changed over since they were built
-    stale: Vec<ChunkCoordinate>,
+    layers: [Layer; 2],
     // the clearings the drawn carpets were built with
     cleared: Vec<(Vec3, f32)>,
 }
 
 impl CarpetLoader {
     pub(crate) fn new(material: Handle<ChunkMaterial>) -> Self {
-        Self { material, ground: HashMap::new(), drawn: HashMap::new(), building: HashMap::new(), stale: Vec::new(), cleared: Vec::new() }
+        Self { material, ground: HashMap::new(), layers: Default::default(), cleared: Vec::new() }
     }
 
     /// The chunk at `coord` was meshed again: its carpet is built anew from `ground`, or goes if it has none.
@@ -82,15 +94,17 @@ impl CarpetLoader {
 
     pub(crate) fn remove(&mut self, commands: &mut Commands, coord: ChunkCoordinate) {
         self.ground.remove(&coord);
-        self.building.remove(&coord);
-        if let Some(entity) = self.drawn.remove(&coord) {
-            commands.entity(entity).despawn();
+        for layer in &mut self.layers {
+            layer.building.remove(&coord);
+            if let Some(entity) = layer.drawn.remove(&coord) {
+                commands.entity(entity).despawn();
+            }
         }
     }
 
     /// How many chunks' carpets are drawn.
     pub fn drawn(&self) -> usize {
-        self.drawn.len()
+        self.layers[0].drawn.len()
     }
 }
 
@@ -180,76 +194,81 @@ pub(crate) fn load_carpets(
     let loader = &mut *loader;
     let eye = camera.translation();
     let clearings = clearings.as_deref().map_or(&[][..], |c| &c.0);
-    if clearings != loader.cleared.as_slice() {
-        let changed: Vec<(Vec3, f32)> = clearings
+    let changed: Vec<(Vec3, f32)> = if clearings != loader.cleared.as_slice() {
+        clearings
             .iter()
             .filter(|c| !loader.cleared.contains(c))
             .chain(loader.cleared.iter().filter(|c| !clearings.contains(c)))
             .copied()
-            .collect();
-        let stale: Vec<ChunkCoordinate> = loader
+            .collect()
+    } else {
+        Vec::new()
+    };
+    loader.cleared = clearings.to_vec();
+    let pool = AsyncComputeTaskPool::get();
+    for (layer, &(reach, build, shadow)) in loader.layers.iter_mut().zip(&LAYERS) {
+        let stale: Vec<ChunkCoordinate> = layer
             .drawn
             .keys()
-            .chain(loader.building.keys())
+            .chain(layer.building.keys())
             .copied()
             .filter(|&coord| changed.iter().any(|&c| touches(coord, c)))
             .collect();
         for coord in stale {
             // one building with the old clearings starts again, one drawn stays until its rebuild is ready
-            if loader.building.remove(&coord).is_none() {
-                loader.stale.push(coord);
+            if layer.building.remove(&coord).is_none() {
+                layer.stale.push(coord);
             }
         }
-        loader.cleared = clearings.to_vec();
-    }
-    let far: Vec<ChunkCoordinate> = loader
-        .drawn
-        .keys()
-        .chain(loader.building.keys())
-        .copied()
-        .filter(|&coord| distance(coord, eye) > CARPET_REACH + DROP_MARGIN)
-        .collect();
-    for coord in far {
-        loader.building.remove(&coord);
-        if let Some(entity) = loader.drawn.remove(&coord) {
-            commands.entity(entity).despawn();
+        let far: Vec<ChunkCoordinate> = layer
+            .drawn
+            .keys()
+            .chain(layer.building.keys())
+            .copied()
+            .filter(|&coord| distance(coord, eye) > reach + DROP_MARGIN)
+            .collect();
+        for coord in far {
+            layer.building.remove(&coord);
+            if let Some(entity) = layer.drawn.remove(&coord) {
+                commands.entity(entity).despawn();
+            }
         }
-    }
-    let mut wanted: Vec<(f32, ChunkCoordinate)> = loader
-        .ground
-        .keys()
-        .filter(|coord| (!loader.drawn.contains_key(*coord) || loader.stale.contains(coord)) && !loader.building.contains_key(*coord))
-        .map(|&coord| (distance(coord, eye), coord))
-        .filter(|&(d, _)| d <= CARPET_REACH + BUILD_MARGIN)
-        .collect();
-    loader.stale.retain(|coord| loader.drawn.contains_key(coord) && loader.ground.contains_key(coord));
-    wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let pool = AsyncComputeTaskPool::get();
-    for (_, coord) in wanted.into_iter().take(MOST_TASKS.saturating_sub(loader.building.len())) {
-        let (ground, regions) = (loader.ground[&coord].clone(), world.region_store.clone());
-        let cleared: Vec<(Vec3, f32)> = loader.cleared.iter().copied().filter(|&c| touches(coord, c)).collect();
-        loader.stale.retain(|&c| c != coord);
-        loader.building.insert(coord, pool.spawn(async move { carpet_mesh(&ground, regions.terrain(), &cleared) }));
-    }
-    let ready: Vec<(ChunkCoordinate, Option<Mesh>)> = loader
-        .building
-        .iter_mut()
-        .filter_map(|(&coord, task)| futures::check_ready(task).map(|mesh| (coord, mesh)))
-        .collect();
-    for (coord, mesh) in ready {
-        loader.building.remove(&coord);
-        if let Some(old) = loader.drawn.remove(&coord) {
-            commands.entity(old).despawn();
+        let mut wanted: Vec<(f32, ChunkCoordinate)> = loader
+            .ground
+            .keys()
+            .filter(|coord| (!layer.drawn.contains_key(*coord) || layer.stale.contains(coord)) && !layer.building.contains_key(*coord))
+            .map(|&coord| (distance(coord, eye), coord))
+            .filter(|&(d, _)| d <= reach + BUILD_MARGIN)
+            .collect();
+        layer.stale.retain(|coord| layer.drawn.contains_key(coord) && loader.ground.contains_key(coord));
+        wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, coord) in wanted.into_iter().take(MOST_TASKS.saturating_sub(layer.building.len())) {
+            let (ground, regions) = (loader.ground[&coord].clone(), world.region_store.clone());
+            let cleared: Vec<(Vec3, f32)> = loader.cleared.iter().copied().filter(|&c| touches(coord, c)).collect();
+            layer.stale.retain(|&c| c != coord);
+            layer.building.insert(coord, pool.spawn(async move { build(&ground, regions.terrain(), &cleared) }));
         }
-        let Some(mesh) = mesh else { continue };
-        let entity = commands
-            .spawn((
+        let ready: Vec<(ChunkCoordinate, Option<Mesh>)> = layer
+            .building
+            .iter_mut()
+            .filter_map(|(&coord, task)| futures::check_ready(task).map(|mesh| (coord, mesh)))
+            .collect();
+        for (coord, mesh) in ready {
+            layer.building.remove(&coord);
+            if let Some(old) = layer.drawn.remove(&coord) {
+                commands.entity(old).despawn();
+            }
+            let Some(mesh) = mesh else { continue };
+            let mut entity = commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(loader.material.clone()),
                 Transform::from_translation(coord.0.as_vec3() * CHUNK_SIZE as f32),
-            ))
-            .id();
-        loader.drawn.insert(coord, entity);
+            ));
+            if !shadow {
+                entity.insert(NotShadowCaster);
+            }
+            layer.drawn.insert(coord, entity.id());
+        }
     }
 }
 

@@ -630,33 +630,35 @@ pub(super) fn push_tuft(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atla
 // As `push_tuft`, tinted `root_tint` at the roots and `tip_tint` at the tips, its uvs' u moved on by `u_offset`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_clump(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atlas_cell: f32, root_tint: Vec3, tip_tint: Vec3, lit: f32, u_offset: f32) {
+    push_spine(buffers, tuft, 1, scale, atlas_cell, (root_tint, tip_tint), lit, (u_offset, 0.0));
+}
+
+// As `push_clump` in `segments` stacked up its height, each leaning further than the one below (the lean goes by height squared), its uvs moved on by `offset`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_spine(buffers: &mut MeshBuffers, tuft: &Tuft, segments: u32, scale: f32, atlas_cell: f32, (root_tint, tip_tint): (Vec3, Vec3), lit: f32, (u_offset, v_offset): (f32, f32)) {
     let alpha = atlas_cell + flora_height_code(tuft.height * scale);
-    let (root, tip) = (root_tint.extend(alpha).to_array(), tip_tint.extend(alpha).to_array());
     let (sin, cos) = libm::sincosf(tuft.angle);
     for across in [Vec3::new(cos, 0.0, sin), Vec3::new(-sin, 0.0, cos)] {
         let ground = tuft.ground;
         // a corner follows the ground at most as far as it is across, so cliffs don't stretch a quad into a spike
         let slope = |d: Vec3| (-(ground.x * d.x + ground.z * d.z) / ground.y.max(0.1)).clamp(-d.length(), d.length());
         let tilt = Vec3::new(ground.x, 0.0, ground.z) * (SLOPE_LEAN * tuft.height);
-        let corner = |side: f32, up: bool| {
+        let corner = |side: f32, t: f32| {
             let out = across * (side * tuft.half_width);
-            let leaning = if up { tuft.lean + tilt } else { Vec3::ZERO };
-            let height = if up { tuft.height } else { 0.0 };
-            (tuft.root + out + Vec3::Y * (height + slope(out)) + leaning).to_array()
+            (tuft.root + out + Vec3::Y * (tuft.height * t + slope(out)) + (tuft.lean + tilt) * (t * t)).to_array()
         };
-        let (top_a, bottom_a, top_b, bottom_b) = (
-            corner(-1.0, true),
-            corner(-1.0, false),
-            corner(1.0, true),
-            corner(1.0, false),
-        );
-        buffers.push_double_sided_quad(
-            [top_a, bottom_a, top_b, bottom_b],
-            [0.0, 1.0, 0.0],
-            [[u_offset, 0.0], [u_offset, 1.0], [u_offset + 1.0, 0.0], [u_offset + 1.0, 1.0]],
-            [tip, root, tip, root],
-            [lit; 4],
-        );
+        let tint = |t: f32| (root_tint * (1.0 - t) + tip_tint * t).extend(alpha).to_array();
+        for s in 0..segments {
+            let (low, high) = (s as f32 / segments as f32, (s + 1) as f32 / segments as f32);
+            let (v_low, v_high) = (v_offset + 1.0 - low, v_offset + 1.0 - high);
+            buffers.push_double_sided_quad(
+                [corner(-1.0, high), corner(-1.0, low), corner(1.0, high), corner(1.0, low)],
+                [0.0, 1.0, 0.0],
+                [[u_offset, v_high], [u_offset, v_low], [u_offset + 1.0, v_high], [u_offset + 1.0, v_low]],
+                [tint(high), tint(low), tint(high), tint(low)],
+                [lit; 4],
+            );
+        }
     }
 }
 

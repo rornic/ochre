@@ -1,10 +1,10 @@
 use super::buffers::{GrassTint, MeshBuffers};
-use super::mesh::{between, hash01, push_clump, Tuft};
+use super::mesh::{between, hash01, push_clump, push_spine, Tuft};
 use super::source::BlockSource;
 use crate::chunk::ChunkData;
 use crate::floor::Floor;
 use crate::generate::light::{SkyLight, MAX_LIGHT};
-use crate::grass::{grass_at, smoothstep, Country, Cover, Place};
+use crate::grass::{grass_at, scrub_in, smoothstep, Country, Cover, Place};
 use bevy::math::{IVec3, Vec2, Vec3};
 use bevy::render::mesh::Mesh;
 use ochre_base::block::{BlockType, Face};
@@ -38,6 +38,25 @@ const LAWN_FADE: (u32, u32) = (6, 24);
 const ACCENT_FADE: (u32, u32) = (50, 63);
 /// How far from the camera the carpet reaches, in blocks: its last clump's fade.
 pub const CARPET_REACH: f32 = MAIN_FADE.1 as f32 * FADE_STEP;
+
+// Scrub: the most bushes a block holds in a thicket's heart, a bush's height, how much taller in a thicket, and its half width and lean as shares of its height.
+const SCRUB_MOST: f32 = 0.2;
+const SCRUB_HEIGHT: (f32, f32) = (1.1, 1.6);
+const THICKET: (f32, f32) = (0.75, 1.0);
+const THICKET_RISE: f32 = 0.9;
+const SCRUB_HALF_WIDTH: (f32, f32) = (0.4, 0.55);
+const SCRUB_LEAN: f32 = 0.35;
+// Bushes over this tall stand in three segments, others in two, so they bend round a body as a stem does.
+const SCRUB_TALL: f32 = 1.6;
+// needs feel check: a bush's leaves against the grass's tint, and how dark its foot
+const SCRUB_TINT: Vec3 = Vec3::new(0.78, 0.9, 0.66);
+const SCRUB_ROOT: f32 = 0.45;
+// The fades a bush shrinks away over, about 40 to 51 blocks, as its middle card grows in, and the card's own, about 142 to 152.
+const SCRUB_FADE: (u32, u32) = (32, 40);
+const SCRUB_CARD_FADE: (u32, u32) = (112, 120);
+/// How far from the camera scrub's middle cards reach, in blocks.
+pub const SCRUB_CARD_REACH: f32 = SCRUB_CARD_FADE.1 as f32 * FADE_STEP;
+const SCRUB_SALT: u32 = 7000;
 
 // Clumps a block of meadow holds, and how many more where it is short, so a lawn hides the ground.
 const CLUMPS: f32 = 6.0;
@@ -169,6 +188,72 @@ pub fn carpet_mesh(ground: &CarpetGround, noise: &dyn TerrainSource, clearings: 
     (!buffers.vertices.is_empty()).then(|| buffers.build_mesh())
 }
 
+/// The chunk's scrub as it stands from about 40 blocks out: one card a bush, growing in as its clump in the carpet shrinks away, swaying, parting round nothing.
+pub fn scrub_cards_mesh(ground: &CarpetGround, noise: &dyn TerrainSource, clearings: &[(Vec3, f32)]) -> Option<Mesh> {
+    let tint = GrassTint::new(noise, ground.origin.as_vec3(), 1.0);
+    let mut buffers = MeshBuffers::default();
+    for column in &ground.columns {
+        let world = column.cell + ground.origin;
+        let place = place_of(column, world, noise);
+        if let Some(bush) = bush(column, ground.origin, Country::of(&place), &tint, noise, clearings) {
+            let out = fade_code(SCRUB_CARD_FADE, hash01(world, SCRUB_SALT + 9));
+            push_spine(&mut buffers, &bush.tuft, 1, 1.0, bush.sprite, bush.tints, column.lit, (out, bush.fade));
+        }
+    }
+    (!buffers.vertices.is_empty()).then(|| buffers.build_mesh())
+}
+
+struct Bush {
+    tuft: Tuft,
+    sprite: f32,
+    tints: (Vec3, Vec3),
+    // its fade code, at which its clump shrinks away and its card grows in
+    fade: f32,
+}
+
+// The bush on `column`, if scrub there grows one: a pure function of the place, so its clump and its card agree.
+fn bush(column: &Column, origin: IVec3, country: Country, grass_tint: &GrassTint, noise: &dyn TerrainSource, clearings: &[(Vec3, f32)]) -> Option<Bush> {
+    let world = column.cell + origin;
+    let jitter = |salt: u32| hash01(world, SCRUB_SALT + salt);
+    let thick = scrub_in(noise.seed(), world.x as f64, world.z as f64, country);
+    if jitter(0) >= thick * SCRUB_MOST {
+        return None;
+    }
+    let top = column.cell.as_vec3() - Vec3::Y * 0.5;
+    let offset = Vec3::new(jitter(1) - 0.5, 0.0, jitter(2) - 0.5) * 0.6;
+    if uncut(top + offset + origin.as_vec3(), clearings) < 0.5 {
+        return None;
+    }
+    let (y, facing) = column.surface(offset);
+    let height = between(SCRUB_HEIGHT, jitter(3)) + THICKET_RISE * smoothstep(THICKET.0, THICKET.1, thick) * jitter(4);
+    let root = (top + offset).with_y(y - SINK);
+    let tip = grass_tint.ground_at(root) * column.shade * SCRUB_TINT * (TIP_LIFT + (jitter(5) - 0.5) * 2.0 * TINT_WANDER);
+    Some(Bush {
+        tuft: Tuft {
+            root,
+            ground: facing,
+            height,
+            half_width: height * between(SCRUB_HALF_WIDTH, jitter(6)),
+            angle: jitter(7) * std::f32::consts::PI,
+            lean: Vec3::new(jitter(8) - 0.5, 0.0, jitter(10) - 0.5) * (2.0 * SCRUB_LEAN * height),
+        },
+        sprite: BlockType::Shrub.tile(Face::Side).atlas_cell(),
+        tints: (tip * SCRUB_ROOT, tip),
+        fade: fade_code(SCRUB_FADE, jitter(11)),
+    })
+}
+
+fn place_of<'a>(column: &Column, world: IVec3, noise: &'a dyn TerrainSource) -> Place<'a> {
+    let (x, z) = (world.x as f64, world.z as f64);
+    Place {
+        biome: noise.biomes().name(noise.biome(x, z)),
+        shaded: column.cover.shaded,
+        temperature: noise.temperature(x, z),
+        exposure: noise.exposure(x, z),
+        wet: noise.water_closeness(x, z),
+    }
+}
+
 // How much of its height grass at `world` keeps among `clearings`, 0 at a clearing's heart to 1 outside it.
 fn uncut(world: Vec3, clearings: &[(Vec3, f32)]) -> f32 {
     clearings
@@ -181,14 +266,12 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
     let cell = |block: BlockType| block.tile(Face::Side).atlas_cell();
     let world = column.cell + origin;
     let (x, z) = (world.x as f64, world.z as f64);
-    let place = Place {
-        biome: noise.biomes().name(noise.biome(x, z)),
-        shaded: column.cover.shaded,
-        temperature: noise.temperature(x, z),
-        exposure: noise.exposure(x, z),
-        wet: noise.water_closeness(x, z),
-    };
+    let place = place_of(column, world, noise);
     let grass = grass_at(noise.seed(), x, z, &place);
+    if let Some(bush) = bush(column, origin, grass.country, grass_tint, noise, clearings) {
+        let segments = if bush.tuft.height > SCRUB_TALL { 3 } else { 2 };
+        push_spine(buffers, &bush.tuft, segments, 1.0, bush.sprite, bush.tints, column.lit, (bush.fade, 0.0));
+    }
     let accent = column.cover.accent;
     let flower = matches!(accent, Some(BlockType::Poppy | BlockType::Dandelion | BlockType::SteppeFlower));
     let top = column.cell.as_vec3() - Vec3::Y * 0.5;
@@ -357,12 +440,30 @@ mod tests {
         }
         assert!((MAIN_FADE.1 as f32 * FADE_STEP - CARPET_REACH).abs() < 1e-4);
         assert!((MAIN_FADE.0 as f32 * FADE_STEP - 40.0).abs() < 1.0);
+        // a bush's clump has shrunk away before the carpet's last is dropped, and its card is gone before scrub's cards are
+        assert!(SCRUB_FADE.1 < MAIN_FADE.1 && SCRUB_CARD_FADE.0 > SCRUB_FADE.1);
+        assert!((SCRUB_CARD_FADE.1 as f32 * FADE_STEP - SCRUB_CARD_REACH).abs() < 1e-4);
     }
 
     #[test]
     fn the_shader_reads_the_fade_step_it_was_given() {
         let foliage = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/shaders/foliage.wesl")).unwrap();
         assert!(foliage.contains(&format!("const CARPET_FADE_STEP: f32 = {:?};", FADE_STEP)), "{FADE_STEP:?}");
+    }
+
+    #[test]
+    fn a_spine_curves_each_segment_leaning_further_than_the_one_below() {
+        let mut buffers = MeshBuffers::default();
+        let tuft = Tuft { root: Vec3::ZERO, ground: Vec3::Y, height: 2.0, half_width: 0.5, angle: 0.0, lean: Vec3::new(0.0, 0.0, 0.9) };
+        push_spine(&mut buffers, &tuft, 3, 1.0, 40.0, (Vec3::ZERO, Vec3::ONE), 1.0, (6.0, 0.0));
+        assert_eq!(2 * 3 * 4, buffers.vertices.len());
+        // the first card runs along x, so its corners' z is the lean alone
+        for vertex in &buffers.vertices[..12] {
+            let t = vertex.position[1] / 2.0;
+            assert!((vertex.position[2] - 0.9 * t * t).abs() < 1e-5, "{:?}", vertex.position);
+            assert!((vertex.uv[1] - (1.0 - t)).abs() < 1e-5 && vertex.uv[0] >= 6.0, "{:?}", vertex.uv);
+        }
+        assert!(buffers.vertices[..12].iter().any(|v| (v.position[1] - 2.0 / 3.0).abs() < 1e-5));
     }
 
     #[test]

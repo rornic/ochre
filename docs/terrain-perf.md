@@ -1177,3 +1177,18 @@ Steppe tussocks, cold sedge and savanna drifts to 1.8 blocks left `bench` unchan
 ## The trodden field (2026-12-09)
 
 The carpet's vertex shader reads `TroddenField` (256 by 256 Rgba8, linear, repeating) once per carpet vertex with `textureSampleLevel`, one fetch each in the main, prepass and shadow vertex stages; other meshes skip it. `bench` is unchanged (118,557 chunk vertices, no mesh code touched). The sandbox in the meadow at 13312, -9731, 1.7 blocks up, Xvfb on the RTX 2060 under a load of 28 to 32 from other work, medians of 20 samples: with the fetch, main pass 3.16 ms, shadow cascades 4.07, early prepass 1.22 and atmosphere_luts (unrelated, a noise gauge) 0.74; with the fetch compiled out, 2.49, 3.55, 1.06 and 0.59. Every pass moved together, including the unrelated one, so the run only shows the fetch costs less than the noise between runs (about 25%). It needs a quiet machine to put a number on it. The texture is copied up whole (256 KB) in frames when it changed.
+
+## Scrub in the forest carpet (2026-12-10)
+
+Bushes in a forest's carpet, two or three segments each (16 or 24 vertices), and a second carpet layer of one card a bush (8 vertices) from about 40 to 152 blocks, with no shadow caster. Chunk and LOD meshes are untouched: `bench` gives 118,557 chunk vertices and 85,126 LOD vertices before and after. Its carpets on the default seed's spawn, which has almost no forest, go from 2,040,184 to 2,040,480 vertices, with 144 card vertices.
+
+In a forest with thick scrub, `BENCH_AT=16000,-11990 bench 1` (233 chunks of carpet): carpets 1,512,208 to 1,566,080 vertices (+3.6%), and 22,752 card vertices over every chunk of carpet ground in the area, though the game builds cards only out to about 152 blocks. The carpets' times (135 against 208 ms) aren't comparable: chunk meshing took 1.0 s on one run and 3.2 s on the other, under a load of 12 to 23.
+
+GPU passes at the same spot, standing in the patch facing south at 0.42 of the day, seed 1, 1280x720 under Xvfb with another game sharing the GPU and a load of 12 to 23. Read from `ochre.state` once a second for 30 s, the median, two runs of the build before and three of the build after:
+
+| | GPU sum | opaque | prepass | shadow | frame rate |
+|---|---|---|---|---|---|
+| before | 12.3, 14.7 ms | 2.9, 3.4 | 0.9, 1.1 | 3.2, 3.7 | 16, 13 |
+| after | 11.9, 15.7, 16.4 ms | 2.8, 3.8, 3.9 | 1.2, 1.5, 1.1 | 3.3, 4.6, 5.2 | 22, 20, 19 |
+
+A build's own runs differ by as much as the builds do, so this shows no clear cost and can't rule one out of about 1 ms, most likely in the shadow pass, where the near bushes' vertices run through the cascades before the prepass collapses them. The frame rate is set by the shared machine, not the GPU, and Xvfb isn't a real display. A profile on a quiet machine settles it.

@@ -149,6 +149,19 @@ fn tussock(seed: u32, x: f64, z: f64, hollow: f32, wet: f32) -> f32 {
     smoothstep(0.0, TUSSOCK_EDGE, cover - n)
 }
 
+// Scrub gathers in patches this wide, in blocks, and stands in this share of a forest's ground, about.
+const SCRUB_PATCH: f64 = 22.0;
+const SCRUB_FROM: (f32, f32) = (-0.05, 0.35);
+const SCRUB_SALT: u32 = 0x6CA2_9E76;
+
+/// How thick scrub grows at (x, z) in `country`, 0..1: patches in a forest, some of it open, and none elsewhere yet.
+pub fn scrub_in(seed: u32, x: f64, z: f64, country: Country) -> f32 {
+    if country != Country::Forest {
+        return 0.0;
+    }
+    smoothstep(SCRUB_FROM.0, SCRUB_FROM.1, fbm(seed ^ SCRUB_SALT, x, z, SCRUB_PATCH, 2) as f32)
+}
+
 /// `grass_at` with the place read from `source`, for a game that has no chunk at hand, such as a server.
 pub fn grass_from(source: &dyn TerrainSource, x: f64, z: f64, shaded: bool) -> Grass {
     let biome = source.biomes().name(source.biome(x, z));
@@ -233,6 +246,16 @@ mod tests {
                 assert!(grass_at(7, 3.0, 4.0, &p).density <= 0.3);
             }
         }
+    }
+
+    #[test]
+    fn scrub_grows_in_patches_of_a_forest_leaving_some_of_it_open_and_nowhere_else() {
+        let thickness: Vec<f32> = (0..2000).map(|i| scrub_in(7, i as f64 * 1.3, i as f64 * 0.7, Country::Forest)).collect();
+        let open = thickness.iter().filter(|&&t| t == 0.0).count();
+        let thick = thickness.iter().filter(|&&t| t > 0.8).count();
+        assert!(open > 300 && open < 1700, "{open} open");
+        assert!(thick > 50, "{thick} thick");
+        assert_eq!(0.0, scrub_in(7, 3.0, 4.0, Country::Meadow));
     }
 
     #[test]
