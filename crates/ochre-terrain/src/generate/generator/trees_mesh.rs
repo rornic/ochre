@@ -282,6 +282,20 @@ fn card_outline(world: IVec3, centre: Vec3, right: Vec3, up: Vec3, half: f32) ->
     })
 }
 
+// A ragged card's rim: this many corners, every other one drawn in to this share of the reach, so its edge is short notches rather than long straight runs against the sky.
+const RAGGED_RIM: usize = 10;
+const RAGGED_NOTCH: (f32, f32) = (0.45, 0.7);
+
+fn ragged_outline(world: IVec3, centre: Vec3, right: Vec3, up: Vec3, half: f32) -> [Vec3; RAGGED_RIM] {
+    std::array::from_fn(|k| {
+        let angle = (k as f32 + (hash01(world, 140 + k as u32) - 0.5) * 0.5) * TAU / RAGGED_RIM as f32;
+        let (sin, cos) = libm::sincosf(angle);
+        let out = between(RIM_REACH, hash01(world, 160 + k as u32));
+        let reach = half * if k % 2 == 1 { out * between(RAGGED_NOTCH, hash01(world, 180 + k as u32)) } else { out };
+        centre + (right * cos + up * sin) * reach
+    })
+}
+
 /// What a leaf's card faces by: a pine's cone from its offset from the trunk, or the way a broadleaf's crown faces.
 #[derive(Clone, Copy)]
 pub(super) enum Crown {
@@ -341,6 +355,7 @@ pub(super) fn card(world: IVec3, middle: Vec3, open: Vec3, crown: Crown, scale: 
 // How many sides a far tree's shapes have, seen from too far for more to count.
 const FAR_SIDES: usize = 8;
 const THIN_STEM: f32 = 0.15;
+const THIN_SIDES: usize = 6;
 
 // One ring of a far trunk: its middle and its radii across x and z.
 #[derive(Clone, Copy)]
@@ -353,19 +368,20 @@ struct FarRing {
 pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec3, cell: f32, light: f32) {
     let (min, max) = (tree_box.min, tree_box.max);
     let (centre, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    if let BoxShape::Card { facing, shading } = tree_box.shape {
+    if let BoxShape::Card { facing, shading, ragged } = tree_box.shape {
         // one of a far crown's few cards, in a fan like a near one, hashed by where it is
         let world = (centre * 16.0).as_ivec3();
         let (right, up) = card_frame(facing, hash01(world, 95));
-        let outline = card_outline(world, centre, right, up, half.x);
+        let outline: Vec<Vec3> = if ragged { ragged_outline(world, centre, right, up, half.x).to_vec() } else { card_outline(world, centre, right, up, half.x).to_vec() };
         let colour = tint.extend(tree_box.block.tile(Face::Side).atlas_cell()).to_array();
         let mut vertices = vec![(centre, shading, [0.0, 0.0], colour)];
-        for corner in outline {
+        for &corner in &outline {
             let from = corner - centre;
             vertices.push((corner, shading, [from.dot(right) * cell, from.dot(up) * cell], colour));
         }
-        let triangles: Vec<[u32; 3]> = (0..RIM as u32)
-            .map(|k| [0, 1 + k, 1 + (k + 1) % RIM as u32])
+        let rim = outline.len() as u32;
+        let triangles: Vec<[u32; 3]> = (0..rim)
+            .map(|k| [0, 1 + k, 1 + (k + 1) % rim])
             .collect();
         buffers.push_double_sided_mesh(&vertices, light, &triangles);
         return;
@@ -373,8 +389,8 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     let BoxShape::Trunk { lean, radius } = tree_box.shape else {
         return;
     };
-    // a stem thinner than this many blocks reads as round with four sides
-    let sides = if radius * cell < THIN_STEM { 4 } else { FAR_SIDES };
+    // a stem thinner than `THIN_STEM` blocks reads as round with fewer sides
+    let sides = if radius * cell < THIN_STEM { THIN_SIDES } else { FAR_SIDES };
     // three rings so the bow shows, narrowing a little up the trunk, and a cap on its top
     let rings: Vec<FarRing> = [0.0f32, 0.5, 1.0]
         .map(|t| {

@@ -152,8 +152,8 @@ pub(super) enum BoxShape {
     Cuboid,
     // a trunk, bowed by `lean` at its top (in mesh units) and `radius` thick (in mesh units)
     Trunk { lean: Vec2, radius: f32 },
-    // a leaf card as wide as the box, facing `facing` and lit as if facing `shading`
-    Card { facing: Vec3, shading: Vec3 },
+    // a leaf card as wide as the box, facing `facing` and lit as if facing `shading`, its rim `ragged` with deep notches rather than a few long edges
+    Card { facing: Vec3, shading: Vec3, ragged: bool },
 }
 
 // Which of a tree box's faces can be seen.

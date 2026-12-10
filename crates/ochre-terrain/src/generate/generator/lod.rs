@@ -834,7 +834,7 @@ pub(super) fn far_boxes(tree: &Tree, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
             tint: tree.tint(),
             faces: BoxFaces::All,
             taper: 0.0,
-            shape: BoxShape::Card { facing: card.facing, shading: card.facing },
+            shape: BoxShape::Card { facing: card.facing, shading: card.facing, ragged: false },
         });
     }
     boxes
@@ -871,7 +871,7 @@ pub(super) fn thicket_boxes(thicket: &Thicket, base: I64Vec3, cell: i64) -> Vec<
                 tint: thicket.tint * card.shade,
                 faces: BoxFaces::All,
                 taper: 0.0,
-                shape: BoxShape::Card { facing: card.facing, shading: card.shading },
+                shape: BoxShape::Card { facing: card.facing, shading: card.shading, ragged: true },
             }
         }))
         .collect()

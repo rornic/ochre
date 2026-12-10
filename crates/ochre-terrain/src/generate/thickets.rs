@@ -10,6 +10,9 @@ const CELL: i64 = 2;
 // How tall a plant in a patch's heart stands, in blocks, the share of that one at its edge stands, and how far round its foot its stems lean out.
 const HEIGHT: (f32, f32) = (7.0, 12.0);
 const EDGE: f32 = 0.5;
+// The patch strength a plant needs to stand, and how packed its cells are at the heart.
+const INSIDE: f32 = 0.4;
+const FULL: f32 = 1.4;
 const RADIUS: (f32, f32) = (1.0, 1.6);
 // needs feel check: a thicket's leaves against the grass's tint, younger and lighter than a crown's
 const TINT: Vec3 = Vec3::new(0.9, 1.0, 0.78);
@@ -70,7 +73,8 @@ pub fn thickets_near(noise: &dyn TerrainSource, ground: &mut impl TreeGround, mi
 fn thicket_at(noise: &dyn TerrainSource, ground: &mut impl TreeGround, x: i64, z: i64) -> Option<Thicket> {
     let biome = noise.biomes().name(ground.biome(x, z));
     let patch = tall_scrub_in(noise.seed(), x as f64, z as f64, biome);
-    if hash(x, z, 2) >= patch || ground.wet(x, z) || ground.rocky(x, z) {
+    // only well inside a patch, packed to its heart, so none stands alone as a column at its edge
+    if patch < INSIDE || hash(x, z, 2) >= (patch - INSIDE) / (1.0 - INSIDE) * FULL || ground.wet(x, z) || ground.rocky(x, z) {
         return None;
     }
     // shorter toward a patch's edge, so a patch rises to its heart as a mound of plants
