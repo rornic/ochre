@@ -4,7 +4,7 @@ use super::source::BlockSource;
 use crate::chunk::ChunkData;
 use crate::floor::Floor;
 use crate::generate::light::{SkyLight, MAX_LIGHT};
-use crate::grass::{grass_at, scrub_in, smoothstep, Country, Cover, Place};
+use crate::grass::{grass_at, scrub_in, smoothstep, tall_scrub_in, Country, Cover, Place};
 use bevy::math::{IVec3, Vec2, Vec3};
 use bevy::render::mesh::Mesh;
 use ochre_base::block::{BlockType, Face};
@@ -195,7 +195,7 @@ pub fn scrub_cards_mesh(ground: &CarpetGround, noise: &dyn TerrainSource, cleari
     for column in &ground.columns {
         let world = column.cell + ground.origin;
         let place = place_of(column, world, noise);
-        if let Some(bush) = bush(column, ground.origin, Country::of(&place), &tint, noise, clearings) {
+        if let Some(bush) = bush(column, ground.origin, &place, &tint, noise, clearings) {
             let out = fade_code(SCRUB_CARD_FADE, hash01(world, SCRUB_SALT + 9));
             push_spine(&mut buffers, &bush.tuft, 1, 1.0, bush.sprite, bush.tints, column.lit, (out, bush.fade));
         }
@@ -212,10 +212,12 @@ struct Bush {
 }
 
 // The bush on `column`, if scrub there grows one: a pure function of the place, so its clump and its card agree.
-fn bush(column: &Column, origin: IVec3, country: Country, grass_tint: &GrassTint, noise: &dyn TerrainSource, clearings: &[(Vec3, f32)]) -> Option<Bush> {
+fn bush(column: &Column, origin: IVec3, place: &Place, grass_tint: &GrassTint, noise: &dyn TerrainSource, clearings: &[(Vec3, f32)]) -> Option<Bush> {
     let world = column.cell + origin;
     let jitter = |salt: u32| hash01(world, SCRUB_SALT + salt);
-    let thick = scrub_in(noise.seed(), world.x as f64, world.z as f64, country);
+    let (x, z) = (world.x as f64, world.z as f64);
+    // a tall thicket's foot is a thicket of bushes, which part where its leaves above don't
+    let thick = scrub_in(noise.seed(), x, z, Country::of(place)).max(tall_scrub_in(noise.seed(), x, z, place.biome));
     if jitter(0) >= thick * SCRUB_MOST {
         return None;
     }
@@ -268,7 +270,7 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, noise: &d
     let (x, z) = (world.x as f64, world.z as f64);
     let place = place_of(column, world, noise);
     let grass = grass_at(noise.seed(), x, z, &place);
-    if let Some(bush) = bush(column, origin, grass.country, grass_tint, noise, clearings) {
+    if let Some(bush) = bush(column, origin, &place, grass_tint, noise, clearings) {
         let segments = if bush.tuft.height > SCRUB_TALL { 3 } else { 2 };
         push_spine(buffers, &bush.tuft, segments, 1.0, bush.sprite, bush.tints, column.lit, (bush.fade, 0.0));
     }

@@ -2,7 +2,10 @@ use super::buffers::{ChunkMeshes, GrassTint, MeshStyle};
 use super::carpet::carpet_ground;
 use super::flora::{flora_at, steppe_bare};
 use super::mesh::mesh_blocks_with;
-use super::source::{BlockSource, ChunkNeighbourhood};
+use super::lod::thicket_boxes;
+use super::source::{BlockSource, ChunkNeighbourhood, TreeBox};
+use crate::generate::thickets::thickets_near;
+use bevy::math::I64Vec3;
 use super::terrain::{
     block_gradient, column_block, cut_cliff, face_slope, ground_top, rocked, soil_depth,
     under_grass,
@@ -404,7 +407,8 @@ pub fn generate_chunk_mesh_with(
 ) -> ChunkMeshes {
     let noise = regions.terrain();
     let source = ChunkNeighbourhood::new(&chunk, &adjacent_chunks)
-        .with_water(regions, (coord.0 * CHUNK_SIZE as i64).as_ivec3());
+        .with_water(regions, (coord.0 * CHUNK_SIZE as i64).as_ivec3())
+        .with_boxes(chunk_thickets(&chunk, coord.0 * CHUNK_SIZE as i64, regions));
     let tint = GrassTint::new(noise, (coord.0 * CHUNK_SIZE as i64).as_vec3(), 1.0);
     // worked out only once there's a face to light: buried and empty chunks have none
     let light = LazyCell::new(|| {
@@ -429,6 +433,25 @@ pub fn generate_chunk_mesh_with(
         &light,
         |floor| if chunk.cover.is_empty() { None } else { carpet_ground(&chunk, origin, &source, &light, floor) },
     )
+}
+
+// The leaf cards of the thickets whose stems stand on the chunk's grass, from the chunk's lowest block `origin`.
+fn chunk_thickets(chunk: &ChunkData, origin: I64Vec3, regions: &RegionStore) -> Vec<TreeBox> {
+    if chunk.cover.is_empty() {
+        return Vec::new();
+    }
+    let min = I64Vec2::new(origin.x, origin.z);
+    thickets_near(regions.terrain(), &mut regions.sampler(), min, min + CHUNK_SIZE as i64)
+        .into_iter()
+        .filter_map(|mut thicket| {
+            let (x, z) = ((thicket.base.x.floor() as i64 - origin.x) as u16, (thicket.base.z.floor() as i64 - origin.z) as u16);
+            // standing on the chunk's own ground, the top of the block under the air cell its cover is kept by
+            let &(cell, _) = chunk.cover.iter().find(|(cell, _)| cell.x == x && cell.z == z)?;
+            thicket.base.y = (origin.y + cell.y as i64) as f32;
+            Some(thicket_boxes(&thicket, origin, 1))
+        })
+        .flatten()
+        .collect()
 }
 
 // The logs in the chunk and the layer of blocks round it, which are the ones its faces and plants touch.

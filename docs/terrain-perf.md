@@ -1192,3 +1192,30 @@ GPU passes at the same spot, standing in the patch facing south at 0.42 of the d
 | after | 11.9, 15.7, 16.4 ms | 2.8, 3.8, 3.9 | 1.2, 1.5, 1.1 | 3.3, 4.6, 5.2 | 22, 20, 19 |
 
 A build's own runs differ by as much as the builds do, so this shows no clear cost and can't rule one out of about 1 ms, most likely in the shadow pass, where the near bushes' vertices run through the cascades before the prepass collapses them. The frame rate is set by the shared machine, not the GPU, and Xvfb isn't a real display. A profile on a quiet machine settles it.
+
+## Tall thickets in the forest (2026-12-10)
+
+Leafy thickets 7 to 12 blocks tall in patches of forest and jungle (`generate/thickets.rs`), drawn as leaf cards on the far trees' card path: in full-detail chunks every thicket standing on the chunk's grass, in LOD nodes fewer thickets with fewer, wider cards (32% of them in 2-block cells, 18% in 4-block cells, none wider). The leaves cast shadows. On the default seed's spawn `bench` doesn't change: 118,557 chunk vertices and 85,126 LOD vertices.
+
+In the forest, `BENCH_AT=16000,-11990 bench 1`, bushes only against bushes and thickets:
+
+| | before | after |
+|---|---|---|
+| chunk vertices | 758,144 | 792,234 (+4.5%) |
+| LOD level 1 (2-block cells) | 15,154 | 16,659 (+9.9%) |
+| LOD level 2 (4-block cells) | 14,515 | 15,922 (+9.7%) |
+| LOD levels 3 to 8 | 80,008 | the same |
+| level 1 ring | 486,278 | 496,918 (+2.2%) |
+| carpets | 1,566,080 | 1,578,104 (a thicket's foot is a thicket of bushes) |
+| scrub cards | 22,752 | 27,464 |
+
+The first cut drew every thicket at every level below the canopy's cells: levels 1 to 3 rose 46%, 120% and 340%. Thinning by cell width brought each level under 1.10.
+
+GPU passes, measured as before (the patch at 16000, -11989, facing south, a thicket at the left of the view): two runs of bushes alone and four of the build with thickets, over three builds in turn, load 6 to 19 with another game sharing the GPU.
+
+| | GPU sum | opaque | prepass | shadow |
+|---|---|---|---|---|
+| bushes | 10.9, 11.0 ms | 2.6, 2.5 | 0.8, 0.8 | 3.0, 3.0 |
+| thickets | 13.3, 16.9, 11.5, 13.1 ms | 3.0, 2.9, 2.6, 2.7 | 1.4, 1.9, 1.2, 1.1 | 3.9, 4.7, 3.4, 3.9 |
+
+The bushes' two runs agree closely and every thicket run is above them, so the thickets likely cost about 0.5 to 1.5 ms in the shadow pass and 0.3 to 1 ms in the prepass at this view: the cutout leaf cards through the cascades and depth. The totals swing too much to give one number. Xvfb isn't a real display.

@@ -16,6 +16,7 @@ use crate::generate::columns::COARSE_CELL;
 use crate::generate::light::SkyLight;
 use crate::generate::region_store::{HeightSampler, RegionStore};
 use crate::generate::rocks::{rocks_near, Rock, ROCK_MAX_CELL};
+use crate::generate::thickets::{drawn_at, thickets_near, Thicket, THICKET_MAX_CELL};
 use crate::generate::trees::grows_into;
 use crate::generate::trees::trees_near;
 use crate::generate::trees::Tree;
@@ -282,6 +283,11 @@ impl LodBlocks {
                         plant_tree(&mut cells, base, cell, tree);
                     }
                 }
+                if cell <= THICKET_MAX_CELL {
+                    for thicket in thickets_near(noise, &mut ground, min, min + span + cell).iter().filter(|t| drawn_at(t, cell) && in_node(t.base, base, cell, size)) {
+                        boxes.extend(thicket_boxes(thicket, base, cell));
+                    }
+                }
             }
             // leaves darken down from the top of each column's highest, see `canopy_shade`
             for cx in -1..=size {
@@ -390,8 +396,13 @@ impl LodBlocks {
         let span = (size + 1) as i64 * cell;
         let mut trees = Vec::new();
         let mut rocks = Vec::new();
+        let mut thickets = Vec::new();
         if trees_may_reach(base.y - cell, base.y + span, lowest, highest) {
             let min = I64Vec2::new(base.x, base.z) - cell;
+            if (2..=THICKET_MAX_CELL).contains(&cell) {
+                thickets = thickets_near(regions.terrain(), &mut heights, min, min + span + cell);
+                thickets.retain(|t| drawn_at(t, cell) && in_node(t.base, base, cell, size));
+            }
             trees = trees_near(regions.terrain(), &mut heights, min, min + span + cell);
             trees.retain(|t| regions.draws_far_tree(I64Vec2::new(t.base.x, t.base.z)));
             for tree in &trees {
@@ -415,6 +426,7 @@ impl LodBlocks {
                     at.cmpge(I64Vec3::ZERO).all() && at.cmplt(I64Vec3::splat(size as i64)).all()
                 })
                 .flat_map(|tree| far_boxes(tree, base, cell))
+                .chain(thickets.iter().flat_map(|t| thicket_boxes(t, base, cell)))
                 .collect()
         } else {
             Vec::new()
@@ -826,6 +838,33 @@ pub(super) fn far_boxes(tree: &Tree, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
         });
     }
     boxes
+}
+
+// A thicket in a mesh with lowest block `base` and `cell`-block cells: its leaf cards, fewer and wider as cells widen.
+pub(super) fn thicket_boxes(thicket: &Thicket, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
+    let mesh_at = |block: Vec3| (block - base.as_vec3()) / cell as f32 - 0.5;
+    thicket
+        .cards(cell as f32, 1.5 * cell as f32)
+        .into_iter()
+        .map(|card| {
+            let half = Vec3::splat(card.size / 2.0);
+            TreeBox {
+                min: mesh_at(card.centre - half),
+                max: mesh_at(card.centre + half),
+                block: BlockType::Leaves,
+                tint: thicket.tint,
+                faces: BoxFaces::All,
+                taper: 0.0,
+                shape: BoxShape::Card { facing: card.facing },
+            }
+        })
+        .collect()
+}
+
+// Whether `at`, in world blocks, is in the node with lowest block `base`, `size` cells of `cell` blocks each way.
+fn in_node(at: Vec3, base: I64Vec3, cell: i64, size: i32) -> bool {
+    let cell_at = ((at - base.as_vec3()) / cell as f32).floor();
+    cell_at.cmpge(Vec3::ZERO).all() && cell_at.cmplt(Vec3::splat(size as f32)).all()
 }
 
 // Fills column (`cx`, `cz`) of the node at `base` given ground `height`, `gradient` and `temperature`.

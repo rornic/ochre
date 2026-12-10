@@ -191,6 +191,8 @@ pub(super) struct ChunkNeighbourhood<'a> {
     steppes: OnceCell<Vec<bool>>,
     // the surface of the flowing water in each column it's in, from the chunk's lowest block, see `flow`
     flowing: HashMap<(i32, i32), f32>,
+    // shapes drawn as far trees' are, such as the thickets standing in the chunk
+    boxes: Vec<TreeBox>,
 }
 
 impl<'a> ChunkNeighbourhood<'a> {
@@ -248,7 +250,13 @@ impl<'a> ChunkNeighbourhood<'a> {
             levels: OnceCell::new(),
             steppes: OnceCell::new(),
             flowing,
+            boxes: Vec::new(),
         }
+    }
+
+    pub(super) fn with_boxes(mut self, boxes: Vec<TreeBox>) -> Self {
+        self.boxes = boxes;
+        self
     }
 
     /// Reads fresh water's surface from `regions` for the chunk whose lowest block is at `origin`.
@@ -374,6 +382,10 @@ impl<'a> ChunkNeighbourhood<'a> {
 }
 
 impl BlockSource for ChunkNeighbourhood<'_> {
+    fn tree_boxes(&self) -> &[TreeBox] {
+        &self.boxes
+    }
+
     fn water_level(&self, x: i32, z: i32) -> Option<f32> {
         self.fresh_at(x, z).map(|fresh| fresh.level)
     }

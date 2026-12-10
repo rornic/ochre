@@ -162,6 +162,19 @@ pub fn scrub_in(seed: u32, x: f64, z: f64, country: Country) -> f32 {
     smoothstep(SCRUB_FROM.0, SCRUB_FROM.1, fbm(seed ^ SCRUB_SALT, x, z, SCRUB_PATCH, 2) as f32)
 }
 
+// Tall thickets gather in patches this wide, in blocks, over about this much of a forest.
+const TALL_PATCH: f64 = 16.0;
+const TALL_FROM: (f32, f32) = (0.22, 0.42);
+const TALL_SALT: u32 = 0x6CA2_9E77;
+
+/// How thick tall thickets (`generate::thickets`) grow at (x, z) in `biome`, 0..1: patches in forest and jungle, none elsewhere.
+pub fn tall_scrub_in(seed: u32, x: f64, z: f64, biome: Option<&str>) -> f32 {
+    if !matches!(biome, Some("forest" | "jungle")) {
+        return 0.0;
+    }
+    smoothstep(TALL_FROM.0, TALL_FROM.1, fbm(seed ^ TALL_SALT, x, z, TALL_PATCH, 2) as f32)
+}
+
 /// `grass_at` with the place read from `source`, for a game that has no chunk at hand, such as a server.
 pub fn grass_from(source: &dyn TerrainSource, x: f64, z: f64, shaded: bool) -> Grass {
     let biome = source.biomes().name(source.biome(x, z));
@@ -256,6 +269,9 @@ mod tests {
         assert!(open > 300 && open < 1700, "{open} open");
         assert!(thick > 50, "{thick} thick");
         assert_eq!(0.0, scrub_in(7, 3.0, 4.0, Country::Meadow));
+        let tall = (0..2000).filter(|&i| tall_scrub_in(7, i as f64 * 1.3, i as f64 * 0.7, Some("forest")) > 0.5).count();
+        assert!(tall > 40 && tall < 700, "{tall} in tall patches");
+        assert_eq!(0.0, tall_scrub_in(7, 3.0, 4.0, Some("grassland")));
     }
 
     #[test]
