@@ -217,8 +217,9 @@ impl Thicket {
             return sprays;
         }
         let length = SPRAY_LENGTH.0 + (SPRAY_LENGTH.1 - SPRAY_LENGTH.0) * self.size();
-        let from = LEAVES_FROM.0 + (LEAVES_FROM.1 - LEAVES_FROM.0) * self.size() * self.h(0, 2, 10);
         for (k, stem) in self.stems().into_iter().enumerate() {
+            // each stem's own, or a plant's leaves all start at one height and its stems look sawn off there
+            let from = LEAVES_FROM.0 + (LEAVES_FROM.1 - LEAVES_FROM.0) * self.size() * self.h(k as i64, 2, 10);
             let count = ((stem.height * (1.0 - from) / (length * SPRAY_STEP)).round() as usize).max(2);
             let turn = self.h(k as i64, 2, 11) * std::f32::consts::TAU;
             for j in 0..=count {

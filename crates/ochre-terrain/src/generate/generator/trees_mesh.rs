@@ -347,9 +347,9 @@ pub(super) fn card(world: IVec3, middle: Vec3, open: Vec3, crown: Crown, scale: 
 const FAR_SIDES: usize = 8;
 const THIN_STEM: f32 = 0.15;
 const THIN_SIDES: usize = 6;
-// A thicket's stem is marked by this over its bark's cell, under the 0.5 every reader rounds away, so `foliage.wesl` parts it round a body, and has a ring every so many blocks to bend at.
+// A thicket's stem is marked by this over its bark's cell, under the 0.5 every reader rounds away, so `foliage.wesl` parts it round a body as one piece, its uvs the way to its middle, and has a ring every so many blocks to bend at.
 const THICKET_STEM_MARK: f32 = 0.25;
-const STEM_RING: f32 = 0.8;
+const STEM_RING: f32 = 0.5;
 
 // One ring of a far trunk: its middle and its radii across x and z.
 #[derive(Clone, Copy)]
@@ -438,10 +438,11 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
             let (sin, cos) = libm::sincosf(k as f32 / sides as f32 * TAU);
             let at = ring.centre + Vec3::new(cos * ring.radius.x, 0.0, sin * ring.radius.y);
             let normal = Vec3::new(cos, 0.0, sin);
+            let to_middle = (ring.centre - at) * cell;
             vertices.push((
                 at,
                 normal,
-                [k as f32 / sides as f32 * round, blocks(at.y - min.y)],
+                if thin { [to_middle.x, to_middle.z] } else { [k as f32 / sides as f32 * round, blocks(at.y - min.y)] },
                 // the near trunk's sides at their mean tone, so it doesn't pale where the far one takes over
                 (tint * between(FACET_TONE, 0.5)).extend(side).to_array(),
             ));

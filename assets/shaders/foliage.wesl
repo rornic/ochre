@@ -67,7 +67,9 @@ fn given_up(vertex_alpha: f32, world: vec3<f32>, uv: vec2<f32>, threshold: f32) 
     let down = dpdy(uv);
     let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
     let kept = smoothstep(SPRAY_EDGE.x, SPRAY_EDGE.y, facing) * smoothstep(SPRAY_NEAR.x, SPRAY_NEAR.y, distance(world, eye()));
-    return is_spray(vertex_alpha) && kept <= threshold;
+    // a stem goes from foot to tip, so none hangs cut off over the eye
+    let stem_kept = smoothstep(SPRAY_NEAR.x, SPRAY_NEAR.y, distance(world.xz, eye().xz));
+    return (is_spray(vertex_alpha) && kept <= threshold) || (is_stem(vertex_alpha) && stem_kept <= threshold);
 }
 
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
@@ -129,10 +131,10 @@ const WOODY_FLATTEN: f32 = 0.1;
 
 // needs feel check: a thicket's plants bend aside round a body, stems and leaves together, from this many times as far as the carpet, at most to this share of the carpet's reach clear of it, and dip by this share of the way they go
 const PLANT_REACH: f32 = 2.6;
-const PLANT_CLEAR: f32 = 1.0;
+const PLANT_CLEAR: f32 = 1.15;
 const PLANT_DIP: f32 = 0.12;
 // They bend over this many blocks up from its feet, and ease back to where they stood over these, as a tall plant gives at body height and its top only follows.
-const PLANT_BEND: f32 = 1.3;
+const PLANT_BEND: f32 = 2.4;
 const PLANT_EASE: vec2<f32> = vec2<f32>(3.0, 8.0);
 
 // How far a pressed clump is lifted toward white at its tip and, less, its root, showing its paler underside, at full press.
@@ -256,8 +258,11 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
             let give = select(vec2<f32>(PART_LEAN, PART_FLATTEN), vec2<f32>(PART_LEAN * WOODY_LEAN, PART_FLATTEN * WOODY_FLATTEN), woody);
             at += parted(world, bend, height, press, give) * (1.0 - shrink);
         }
-    } else if is_spray(vertex_alpha) || is_stem(vertex_alpha) {
+    } else if is_spray(vertex_alpha) {
         at += plant_parted(world);
+    } else if is_stem(vertex_alpha) {
+        // by its middle, or its two sides go different ways and it spreads into a slab
+        at += plant_parted(world + vec3<f32>(uv.x, 0.0, uv.y));
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
         let height = flora_height(vertex_alpha);

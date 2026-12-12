@@ -166,13 +166,21 @@ pub fn scrub_in(seed: u32, x: f64, z: f64, country: Country) -> f32 {
 const TALL_PATCH: f64 = 16.0;
 const TALL_FROM: (f32, f32) = (0.22, 0.42);
 const TALL_SALT: u32 = 0x6CA2_9E77;
+// needs feel check: over stretches this wide, in blocks, patches swell by up to this much of their noise and run together into big ones
+const TALL_STRETCH: f64 = 90.0;
+const TALL_SWELL: f32 = 0.3;
+
+fn tall_noise(seed: u32, x: f64, z: f64) -> f32 {
+    let swell = smoothstep(0.05, 0.35, fbm(seed ^ TALL_SALT.rotate_left(7), x, z, TALL_STRETCH, 2) as f32);
+    fbm(seed ^ TALL_SALT, x, z, TALL_PATCH, 2) as f32 + TALL_SWELL * swell
+}
 
 /// How thick tall thickets (`generate::thickets`) grow at (x, z) in `biome`, 0..1: patches in forest and jungle, none elsewhere.
 pub fn tall_scrub_in(seed: u32, x: f64, z: f64, biome: Option<&str>) -> f32 {
     if !matches!(biome, Some("forest" | "jungle")) {
         return 0.0;
     }
-    smoothstep(TALL_FROM.0, TALL_FROM.1, fbm(seed ^ TALL_SALT, x, z, TALL_PATCH, 2) as f32)
+    smoothstep(TALL_FROM.0, TALL_FROM.1, tall_noise(seed, x, z))
 }
 
 // needs feel check: the tall patches' noise over which a forest's ground goes to litter, wider than the thickets so it blends out past them, and how far low scrub takes it there
@@ -186,7 +194,7 @@ pub fn litter_in(seed: u32, x: f64, z: f64, country: Country) -> f32 {
     if country != Country::Forest {
         return 0.0;
     }
-    let under_tall = smoothstep(LITTER_FROM.0, LITTER_FROM.1, fbm(seed ^ TALL_SALT, x, z, TALL_PATCH, 2) as f32);
+    let under_tall = smoothstep(LITTER_FROM.0, LITTER_FROM.1, tall_noise(seed, x, z));
     under_tall.max(LITTER_UNDER_SCRUB * scrub_in(seed, x, z, country))
 }
 
@@ -272,9 +280,9 @@ mod tests {
         let meadow = place(Some("grassland"), 0.6);
         let mean = |p: &Place| (0..2000).map(|i| grass_at(7, i as f64 * 1.3, i as f64 * 0.7, p).density).sum::<f32>() / 2000.0;
         let (forest, open) = (mean(&floor), mean(&meadow));
-        assert!(forest > open * 0.45 && forest < open * 0.85, "{forest} against {open}");
+        assert!(forest > open * 0.4 && forest < open * 0.85, "{forest} against {open}");
         let thin = (0..2000).filter(|&i| grass_at(7, i as f64 * 1.3, i as f64 * 0.7, &floor).density < open * 0.5).count();
-        assert!(thin > 100 && thin < 1200, "{thin} thin");
+        assert!(thin > 100 && thin < 1400, "{thin} thin");
     }
 
     #[test]
