@@ -4279,6 +4279,8 @@ fn test_trunks_far_into_the_negative_world_are_not_read_by_the_shader_as_sculpte
     let bark: Vec<f32> = uvs.iter().zip(colours).filter(|(_, c)| c[3].round() as u8 == Tile::LogBark as u8 || c[3].round() as u8 == Tile::LogEnd as u8).map(|(uv, _)| uv[0]).collect();
     assert!(bark.len() > 8, "{} bark vertices", bark.len());
     assert!(bark.iter().all(|&u| u > -512.0), "bark at uv.x {}", bark.iter().cloned().fold(f32::MAX, f32::min));
+    let widest = uvs.iter().map(|uv| uv[1].abs()).fold(0.0, f32::max);
+    assert!(widest < 512.0, "a uv.y of {widest} leaves packing too coarse for the marks beside it");
 }
 
 // A level-1 node draws full detail's own shrubs, the only plants left blocks, which outlast `FloraFade::mid`.

@@ -69,6 +69,13 @@ const RELAX_PASSES: usize = 2;
 const OWN_SIDE: f32 = 0.3;
 // Where rock's count starts in a packed count, past the most solid blocks a line's running sum can hold.
 const ROCK_COUNT: u32 = 1 << 16;
+// needs feel check: how far, in blocks, one loose ground runs into another, and the least a vertex shows of its own, so a lone dug block still reads
+const SPREAD: f32 = 3.5;
+const OWN_SHARE: f32 = 0.6;
+// A vertex's block and the tile it's drawn in.
+type Skin = (BlockType, Tile);
+// Marks a vertex's weight as a wide blend's, over its tinted side, see `world.wesl`.
+const WIDE: f32 = 6.0;
 const SPIKE_PASSES: usize = 1;
 const CHISEL_PASSES: usize = 2;
 // How far either side of half way between two snapped directions a face slides from one to the other, of the step.
@@ -751,8 +758,38 @@ fn sculpt<const MARGIN: i32>(
     let tile_for = |m: BlockType, v: usize| {
         tile_of(source, m, if m == BlockType::Grass { Face::Top } else { Face::Side }, homes[v] + local(0, 0, 0))
     };
+    let skins: Vec<Skin> = materials.iter().enumerate().map(|(v, &m)| (m, if past[v] as f32 <= 1.0 + SPREAD { tile_for(m, v) } else { m.tile(Face::Top) })).collect();
+    let spread = SPREAD / cell_blocks;
+    // what loose ground lies round each vertex, nearer counting more; summed in the same order in every chunk, so shared vertices agree
+    let mut mixes: Vec<Option<Vec<(Skin, f32)>>> = vec![None; homes.len()];
+    let mut loose = skins.iter().filter(|(m, _)| soft(*m));
+    let one_skin = loose.next().is_none_or(|first| loose.all(|s| s == first));
+    let mix_at = |v: usize| {
+        let mut mix: Vec<(Skin, f32)> = vec![(skins[v], 0.0)];
+        let (home, r) = (homes[v], spread as i32);
+        for d in (-r..=r).flat_map(|x| (-r..=r).flat_map(move |y| (-r..=r).map(move |z| IVec3::new(x, y, z)))) {
+            let (at, weight) = (home + d, spread - d.as_vec3().length());
+            if weight <= 0.0 || at.min_element() < 0 || at.max_element() >= cells as i32 {
+                continue;
+            }
+            let other = vertex_of[cell_index(at.x as usize, at.y as usize, at.z as usize)];
+            if other == u32::MAX || !soft(materials[other as usize]) {
+                continue;
+            }
+            let skin = skins[other as usize];
+            match mix.iter_mut().find(|(s, _)| *s == skin) {
+                Some((_, sum)) => *sum += weight,
+                None => mix.push((skin, weight)),
+            }
+        }
+        let rest: f32 = mix[1..].iter().map(|(_, w)| w).sum();
+        mix[0].1 = mix[0].1.max(rest * OWN_SHARE / (1.0 - OWN_SHARE));
+        let all: f32 = mix.iter().map(|(_, w)| w).sum();
+        mix.iter_mut().for_each(|(_, w)| *w /= all);
+        mix
+    };
     // each vertex's copies so far, by the pair of tiles they're drawn in
-    let mut shared: Vec<Vec<(u8, u8, u32)>> = vec![Vec::new(); homes.len()];
+    let mut shared: Vec<Vec<(u8, u8, bool, u32)>> = vec![Vec::new(); homes.len()];
     // a neighbour's triangles just past the edge, whose vertices every step still reached, so they're where it draws them
     if !lod {
         let at = |v: usize| (homes[v] + local(0, 0, 0)).as_vec3() + (offsets[v] * 4096.0).round() / 4096.0;
@@ -771,10 +808,30 @@ fn sculpt<const MARGIN: i32>(
         }
         drawn.push(t.map(|m| drawn_from[m as usize]));
         // by tile as well as block, as grass ground draws the steppe's or the forest floor's painting in places
-        let skin = |m: u32| (materials[m as usize], tile_for(materials[m as usize], m as usize));
-        let skins = t.map(skin);
-        let main = if skins[1] == skins[2] { skins[1] } else { skins[0] };
-        let other = skins.into_iter().find(|&s| s != main).unwrap_or(main);
+        let skin = |m: u32| skins[m as usize];
+        let corners = t.map(skin);
+        let mut main = if corners[1] == corners[2] { corners[1] } else { corners[0] };
+        let mut other = corners.into_iter().find(|&s| s != main).unwrap_or(main);
+        // loose ground alone blends over `SPREAD`, between the two there's most of round it, in one order so neighbours agree
+        let wide = !one_skin && spread >= 1.5 && t.iter().all(|&m| soft(materials[m as usize]));
+        if wide {
+            let mut sums: Vec<(Skin, f32)> = Vec::new();
+            for &m in t {
+                for &(skin, w) in mixes[m as usize].get_or_insert_with(|| mix_at(m as usize)).iter() {
+                    match sums.iter_mut().find(|(s, _)| *s == skin) {
+                        Some((_, sum)) => *sum += w,
+                        None => sums.push((skin, w)),
+                    }
+                }
+            }
+            sums.sort_by(|a, b| b.1.total_cmp(&a.1).then((a.0 .1 as u8).cmp(&(b.0 .1 as u8))));
+            main = sums[0].0;
+            other = sums.get(1).map_or(main, |s| s.0);
+            if (other.1 as u8) < main.1 as u8 {
+                std::mem::swap(&mut main, &mut other);
+            }
+        }
+        let wide = wide && main != other;
         let ((main, main_tile), (other, other_tile)) = (main, other);
         // grass's painting is grey and takes its colour from the tint, so where only it does every vertex carries grass's
         let tinted = match (main_tile.tinted(), other_tile.tinted()) {
@@ -784,8 +841,8 @@ fn sculpt<const MARGIN: i32>(
         };
         for &m in t {
             let v = m as usize;
-            let pair = (main_tile as u8, other_tile as u8);
-            if let Some(&(_, _, index)) = shared[v].iter().find(|&&(a, b, _)| (a, b) == pair) {
+            let pair = (main_tile as u8, other_tile as u8, wide);
+            if let Some(&(.., index)) = shared[v].iter().find(|&&(a, b, w, _)| (a, b, w) == pair) {
                 buffers.indices.push(index);
                 continue;
             }
@@ -810,6 +867,11 @@ fn sculpt<const MARGIN: i32>(
                 let ao = ((1.0 - occluded) * grass_tint.shade_at(position)).clamp(0.2, 1.0);
                 // weight toward the second material, plus 2 if the second takes the tint or 4 if the first does
                 let toward_other = match (soft(main), soft(other)) {
+                    _ if wide => {
+                        let share = |s| mixes[v].iter().flatten().find(|(skin, _)| *skin == s).map_or(0.0, |(_, w)| *w);
+                        let (a, b) = (share((main, main_tile)), share((other, other_tile)));
+                        b / (a + b).max(1e-6)
+                    }
                     (true, false) => rockiness[v],
                     (false, true) => 1.0 - rockiness[v],
                     _ => (skin(m) == (other, other_tile) && (other, other_tile) != (main, main_tile)) as u8 as f32,
@@ -822,7 +884,7 @@ fn sculpt<const MARGIN: i32>(
                 buffers.vertices.push(Vertex {
                     position: position.to_array(),
                     normal: stored_normal(normal),
-                    uv: [TRIPLANAR - other_tile.atlas_cell(), toward_other + tinted_side],
+                    uv: [TRIPLANAR - other_tile.atlas_cell(), toward_other + tinted_side + if wide { WIDE } else { 0.0 }],
                 });
                 // tinted as its own material, or the blend's tinted one, drawn in the triangle's
                 let (tint_by, tile) = tinted.unwrap_or(skin(m));
@@ -835,7 +897,7 @@ fn sculpt<const MARGIN: i32>(
                 buffers.blends.push(facet * FACET_SPAN);
                 buffers.vertices.len() as u32 - 1
             };
-            shared[v].push((pair.0, pair.1, index));
+            shared[v].push((pair.0, pair.1, pair.2, index));
             buffers.indices.push(index);
         }
     }

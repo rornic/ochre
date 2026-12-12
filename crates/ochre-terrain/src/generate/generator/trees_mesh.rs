@@ -152,13 +152,16 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
         let long = *axis;
         let side = 2.0 * radius * libm::sinf(TAU / (2.0 * SIDES as f32));
         // painted bark takes its texture in blocks: round by arc length, along from the world's own coordinates
-        let down = |p: Vec3| {
+        let along = |p: Vec3| {
             if axis.x == 0.0 && axis.z == 0.0 {
                 -(origin.y + p.y)
             } else {
                 (origin + p).dot(*axis)
             }
         };
+        // whole repeats off, as packing shares one range over a mesh's uvs and far from the origin these cost all the rest their precision
+        let repeats = (along(from[0]) / PERIOD_WRAP).floor() * PERIOD_WRAP;
+        let down = |p: Vec3| along(p) - repeats;
         let bark = BlockType::Log.tile(Face::Side);
         for k in 0..SIDES {
             let next = (k + 1) % SIDES;
@@ -184,15 +187,17 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
             );
         }
         let end = BlockType::Log.tile(Face::Top);
-        let flat = |p: Vec3| {
-            let at = origin + p;
+        // one wrap for the whole cap, so no corner of it lands a repeat from the rest
+        let repeats_at = |p: Vec3| ((origin + p) / PERIOD_WRAP).floor() * PERIOD_WRAP;
+        let flat = |p: Vec3, repeats: Vec3| {
+            let at = origin + p - repeats;
             let (x, y, z) = (axis.x.abs(), axis.y.abs(), axis.z.abs());
             if y >= x && y >= z {
-                [UNFOLDED + at.x.rem_euclid(PERIOD_WRAP), at.z]
+                [UNFOLDED + at.x, at.z]
             } else if x >= z {
-                [UNFOLDED + at.y.rem_euclid(PERIOD_WRAP), at.z]
+                [UNFOLDED + at.y, at.z]
             } else {
-                [UNFOLDED + at.x.rem_euclid(PERIOD_WRAP), at.y]
+                [UNFOLDED + at.x, at.y]
             }
         };
         for (corners, outward, capped) in [(to, long, caps[1]), (from, -long, caps[0])] {
@@ -202,7 +207,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
             // the octagon as three quads from its first corner
             for [a, b, c, d] in [[0, 1, 2, 3], [0, 3, 4, 5], [0, 5, 6, 7]] {
                 let points = [corners[a], corners[b], corners[d], corners[c]];
-                self.quad(points, points.map(flat), outward, end, 1.0, lit);
+                self.quad(points, points.map(|p| flat(p, repeats_at(corners[0]))), outward, end, 1.0, lit);
             }
         }
     }

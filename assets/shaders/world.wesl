@@ -43,6 +43,9 @@ const FLATTEN_MAX: f32 = 0.85;
 // is the coarsest mip, which `block_mean` holds.
 const MEAN_BLOCK_RATE: f32 = 1.0;
 
+// needs feel check: how ragged a wide blend of two loose grounds is
+const WIDE_FRAY: f32 = 3.0;
+
 // Steep grass blends to dirt from `GRASS_TO` (1 is flat) to `DIRT_FROM`, half and half at 0.7 where standing stops
 // (`GROUND_FACING` in character.rs), so ground mostly grass can be walked up.
 const GRASS_TO: f32 = 0.8;
@@ -155,12 +158,18 @@ fn fragment(
 }
     // a sculpted blend: tinted side (1 second, 2 first, 0 both), weight to the second, frayed cut; facets only on rock
     // a weight of 0 sits on a band's edge that mesh packing can land either side of, so read the side from a quarter in
-    let sculpt_side = floor((in.uv.y + 0.25) / 2.0);
-    let sculpt_weight = clamp(in.uv.y - sculpt_side * 2.0, 0.0, 1.0);
+    let sculpt_mark = floor((in.uv.y + 0.25) / 2.0);
+    let sculpt_weight = clamp(in.uv.y - sculpt_mark * 2.0, 0.0, 1.0);
+    // 3 more marks a blend between loose grounds, which runs over several blocks, see `nets::SPREAD`
+    let sculpt_wide = sculpt_mark >= 3.0;
+    let sculpt_side = sculpt_mark - select(0.0, 3.0, sculpt_wide);
     let unbent = uncurved(world_position);
     let fray = value_noise(unbent.xz * 0.45 + vec2<f32>(unbent.y * 0.3)) + 0.5 * value_noise(unbent.xz * 1.6 + vec2<f32>(7.0, unbent.y));
     // a band between `nets::OWN_SIDE` and its mirror, frayed no further, so each vertex shows its own material alone
-    let toward = smoothstep(0.38, 0.62, sculpt_weight + (fray / 1.5 - 0.5) * 0.16);
+    let narrow = smoothstep(0.38, 0.62, sculpt_weight + (fray / 1.5 - 0.5) * 0.16);
+    // a wide one breaks up most at its middle and not at all at its ends, so it meets unblended ground without a line
+    let wide = smoothstep(0.0, 1.0, sculpt_weight + (fray / 1.5 - 0.5) * WIDE_FRAY * sculpt_weight * (1.0 - sculpt_weight));
+    let toward = select(narrow, wide, sculpt_wide);
     facet *= select(select(1.0, toward, sculpt_side == 2.0), 1.0 - toward, sculpt_side == 1.0);
     var normal = normalize(in.world_normal);
     if sculpted && facet > 0.001 {
