@@ -480,6 +480,11 @@ pub(super) fn mesh_trees<S: BlockSource>(
         let centre = coord.as_vec3();
         let trunk = faces.tree_look(coord).filter(|look| look.in_trunk(coord));
         if let Some(look) = trunk {
+            // a trunk several blocks across is one shape round its middle, drawn by the log at its corner
+            if coord.x != libm::roundf(look.base.x) as i32 || coord.z != libm::roundf(look.base.z) as i32 {
+                continue;
+            }
+            let centre = Vec3::new(look.axis.x, centre.y, look.axis.y);
             let radius = look.radius;
             let grounded = !faces.is_log(coord - IVec3::Y);
             let foot = if grounded {

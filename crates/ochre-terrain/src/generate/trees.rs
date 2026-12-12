@@ -108,8 +108,15 @@ const PINE_WHORL: f64 = 3.0;
 const PINE_FIRST_WHORL: f64 = 1.0;
 // Each bough reaches this share of the crown's radius there.
 const PINE_BOUGH_REACH: f64 = 0.7;
-// Every trunk is one block thick in the voxels, however thick it is drawn, see `Tree::trunk_radius`.
+// How many blocks across a tree's trunk is in the voxels, however thick it is drawn in them, see `Tree::trunk_radius`.
+// shortcut: every seeded tree is one block thick, and only `Tree::with_width` makes one wider; upgrade for old growth.
 const TRUNK_WIDTH: i64 = 1;
+// How thick a trunk is drawn, as a share of its width's half: the least a tree has, and a young tree's against a tall one's.
+const GIRTH: (f32, f32) = (0.36, 1.0);
+// How much thinner or thicker than its height calls for a trunk may be.
+const STOUTNESS: (f32, f32) = (0.75, 1.35);
+// How far a tree strays from its biome's shape: up and narrow, or low and wide, as shares of its height and its spread.
+const HABIT: (f64, f64) = (0.2, 0.15);
 // Cells this wide or wider judge leaves by coverage, or small crowns would fall between cell centres.
 const COVERAGE_CELL: i64 = 4;
 // Points of a 3 x 3 x 3 spread inside a cell that must be leaves, a quarter of them.
@@ -142,6 +149,8 @@ pub struct Tree {
     pub base: I64Vec3,
     // logs up the trunk
     pub trunk: i64,
+    // how many blocks across the trunk is
+    width: i64,
     // how far the leaves spread from the trunk
     spread: f64,
     // roughens the edge of the leaves
@@ -183,7 +192,6 @@ impl Tree {
         squash: f64,
         seed: u64,
     ) -> Self {
-        let middle = (TRUNK_WIDTH - 1) as f64 / 2.0;
         // a broadleaf's crown stands a little off its trunk, any way, and has three to five lobes
         let (sin, cos) = libm::sincos((hash(seed, 61, 3) % 1000) as f64 / 1000.0 * std::f64::consts::TAU);
         let off = if kind != TreeKind::Pine {
@@ -194,7 +202,7 @@ impl Tree {
         // an umbrella's plate stands a block over the trunk's top, so its branches show under it
         let lift = if kind == TreeKind::Umbrella { 1.0 } else { 0.0 };
         let crown = Blob {
-            centre: DVec3::new(middle + cos * off, (trunk - 1) as f64 + lift, middle + sin * off),
+            centre: DVec3::new(cos * off, (trunk - 1) as f64 + lift, sin * off),
             radius: spread,
             squash,
         };
@@ -230,12 +238,23 @@ impl Tree {
             kind,
             base,
             trunk,
+            width: 1,
             spread,
             seed,
             crown,
             lobes,
             exposure: 0.5,
         }
+        .with_width(TRUNK_WIDTH)
+    }
+
+    /// This tree with a trunk `width` blocks across, its crown over the middle of it.
+    pub(crate) fn with_width(mut self, width: i64) -> Self {
+        let across = DVec3::new(1.0, 0.0, 1.0) * ((width - self.width) as f64 / 2.0);
+        self.width = width;
+        self.crown.centre += across;
+        self.lobes.iter_mut().for_each(|lobe| lobe.centre += across);
+        self
     }
 
     /// This tree with how cold and dry its ground is, 0..1, which leans its trunk further.
@@ -349,13 +368,15 @@ impl Tree {
     }
 
     pub fn width(&self) -> i64 {
-        TRUNK_WIDTH
+        self.width
     }
 
-    /// Trunk radius in blocks: half a block across on the smallest tree, a whole block, the voxel trunk's width, on the tallest.
+    /// Trunk radius in blocks: a pole on a young tree, up to the voxel trunk's whole width on a tall or stout one.
     pub fn trunk_radius(&self) -> f32 {
-        let size = ((self.trunk - 6) as f32 / 24.0).clamp(0.0, 1.0);
-        0.25 + 0.25 * size
+        let size = ((self.trunk - 4) as f32 / 20.0).clamp(0.0, 1.0);
+        let stout = (hash(self.seed, 83, 29) % 1000) as f32 / 1000.0;
+        let stout = STOUTNESS.0 + (STOUTNESS.1 - STOUTNESS.0) * stout;
+        ((GIRTH.0 + (0.9 - GIRTH.0) * size) * stout).clamp(GIRTH.0, GIRTH.1) * self.width as f32 / 2.0
     }
 
     // the middle of the trunk, as an offset from `base`
@@ -623,7 +644,8 @@ pub(crate) const MAX_LEAN: f32 = 0.5;
 /// What the mesher knows of the tree a voxel belongs to, found by which trunk is nearest across.
 #[derive(Debug, Clone, Copy)]
 pub struct TreeLook {
-    axis: Vec2,
+    /// The middle of the trunk, in cells from the origin.
+    pub axis: Vec2,
     pub tint: Vec3,
     /// The trunk's lowest block, in cells from the origin.
     pub base: Vec3,
@@ -854,7 +876,7 @@ fn tree_in_cell(
     // the biome before the slope, which samples elsewhere, while the ground here is to hand
     let height = heights.height(x, z).round() as i64;
     // a trunk is wider than a column: it needs ground level with its foot, else a side would bury or hang
-    for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {
+    for (dx, dz) in (0..=TRUNK_WIDTH).flat_map(|dx| (0..=TRUNK_WIDTH).map(move |dz| (dx, dz))).skip(1) {
         let beside = heights.height(x + dx, z + dz).round() as i64;
         if !(height - 1..=height).contains(&beside) {
             return None;
@@ -911,8 +933,11 @@ fn tree_in_cell(
     // an emergent giant stands over the canopy: a few of the biome's broadleaf trees
     let giant = kind_here == TreeKind::Slender
         && ((seed >> 20) % 1000) as f64 / 1000.0 < noise.biomes().tree_scale(biome).giants;
-    let (kind, trunk, spread, squash) =
-        scaled_tree(kind_here, growth, noise.biomes().tree_scale(biome), giant);
+    let scale = noise.biomes().tree_scale(biome);
+    // one grew up and narrow, the next low and wide
+    let slim = (hash(seed, 89, 31) % 1000) as f64 / 500.0 - 1.0;
+    let scale = TreeScale { height: scale.height * (1.0 + HABIT.0 * slim), spread: scale.spread * (1.0 - HABIT.1 * slim), ..scale };
+    let (kind, trunk, spread, squash) = scaled_tree(kind_here, growth, scale, giant);
     Some(Tree::new(
         kind,
         I64Vec3::new(x, heights.base_height(x, z), z),
@@ -945,27 +970,29 @@ pub(crate) fn scaled_tree(
     };
     let (mut trunk, mut spread, squash) = grown(shape, growth);
     if giant {
+        // a giant is an old tree, whatever the canopy round it
+        let growth = 0.5 + 0.5 * growth;
         trunk = (grown(kind, growth).0 as f64 * GIANT_HEIGHT) as i64;
-        spread *= GIANT_SPREAD;
+        spread = grown(shape, growth).1 * GIANT_SPREAD;
     }
-    let spread = (spread * scale.spread).clamp(3.0, widest);
+    let spread = (spread * scale.spread).clamp(2.0, widest);
     let squash = squash * scale.squash;
     let tallest = match shape {
         TreeKind::Pine => TREE_HEIGHT - 2,
         // the crown's top stands `spread * squash` over the trunk's
         _ => TREE_HEIGHT - 2 - (spread * squash).ceil() as i64,
     };
-    let trunk = ((trunk as f64 * scale.height).round() as i64).clamp(6, tallest);
+    let trunk = ((trunk as f64 * scale.height).round() as i64).clamp(4, tallest);
     (shape, trunk, spread, squash)
 }
 
-// Trunk height, crown spread and squash of a `kind` at `growth` of the way to its largest, in the usual biome.
+// Trunk height, crown spread and squash of a `kind` at `growth` of the way from a young tree to its largest, in the usual biome.
 fn grown(kind: TreeKind, growth: f64) -> (i64, f64, f64) {
     match kind {
-        TreeKind::Pine => (16 + (growth * 9.0) as i64, 4.5 + growth * 1.5, 0.7),
-        TreeKind::Broadleaf => (10 + (growth * 6.0) as i64, 5.0 + growth * 2.0, 0.7),
-        TreeKind::Umbrella => (12 + (growth * 6.0) as i64, 5.5 + growth * 2.5, 0.3),
-        TreeKind::Slender => (16 + (growth * 8.0) as i64, 3.5 + growth * 1.5, 0.85),
+        TreeKind::Pine => (8 + (growth * 20.0) as i64, 3.2 + growth * 2.8, 0.7),
+        TreeKind::Broadleaf => (5 + (growth * 14.0) as i64, 3.0 + growth * 4.0, 0.7),
+        TreeKind::Umbrella => (7 + (growth * 12.0) as i64, 3.5 + growth * 4.5, 0.3),
+        TreeKind::Slender => (9 + (growth * 17.0) as i64, 2.4 + growth * 2.8, 0.85),
     }
 }
 
@@ -1014,13 +1041,13 @@ mod tests {
             let (_, trunk, spread, squash) =
                 scaled_tree(TreeKind::Pine, growth, TreeScale::default(), false);
             assert_eq!(
-                (16 + (growth * 9.0) as i64, 4.5 + growth * 1.5, 0.7),
+                (8 + (growth * 20.0) as i64, 3.2 + growth * 2.8, 0.7),
                 (trunk, spread, squash)
             );
             let (_, trunk, spread, squash) =
                 scaled_tree(TreeKind::Broadleaf, growth, TreeScale::default(), false);
             assert_eq!(
-                (10 + (growth * 6.0) as i64, 5.0 + growth * 2.0, 0.7),
+                (5 + (growth * 14.0) as i64, 3.0 + growth * 4.0, 0.7),
                 (trunk, spread, squash)
             );
         }
@@ -1104,10 +1131,10 @@ mod tests {
     // the smallest and largest each kind grows
     fn extremes() -> [Tree; 4] {
         [
-            tree(TreeKind::Broadleaf, 10, 5.0),
-            tree(TreeKind::Broadleaf, 15, 7.0),
-            tree(TreeKind::Pine, 16, 4.5),
-            tree(TreeKind::Pine, 24, 6.0),
+            tree(TreeKind::Broadleaf, 5, 3.0),
+            tree(TreeKind::Broadleaf, 18, 7.0),
+            tree(TreeKind::Pine, 8, 3.2),
+            tree(TreeKind::Pine, 27, 6.0),
         ]
     }
 
@@ -1123,6 +1150,29 @@ mod tests {
             },
         );
         blocks
+    }
+
+    // no seeded tree is wider than a block yet, but nothing else may assume it
+    #[test]
+    fn a_wide_trunk_fills_its_blocks_under_the_middle_of_its_crown() {
+        for tree in extremes() {
+            let wide = tree.with_width(3);
+            let logs: std::collections::HashSet<_> = blocks(&wide).into_iter().filter(|b| b.1 == BlockType::Log).map(|b| b.0).collect();
+            for (x, y, z) in (0..3).flat_map(|x| (0..wide.trunk).flat_map(move |y| (0..3).map(move |z| (x, y, z)))) {
+                assert!(logs.contains(&(wide.base + I64Vec3::new(x, y, z))), "{:?} has no log at {x} {y} {z}", wide.kind);
+            }
+            assert_eq!(wide.crown.centre - tree.crown.centre, DVec3::new(1.0, 0.0, 1.0));
+            assert_eq!(wide.trunk_radius(), tree.trunk_radius() * 3.0);
+        }
+    }
+
+    #[test]
+    fn trunks_run_from_poles_to_a_whole_block_and_vary_at_one_height() {
+        let radii = |trunk| (0..200).map(|seed| Tree::new(TreeKind::Broadleaf, I64Vec3::ZERO, trunk, 4.0, 0.7, hash(seed, 1, 1)).trunk_radius()).collect::<Vec<_>>();
+        let range = |r: &[f32]| (r.iter().copied().fold(f32::MAX, f32::min), r.iter().copied().fold(f32::MIN, f32::max));
+        let (young, old) = (range(&radii(5)), range(&radii(24)));
+        assert!(young.0 >= 0.18 && young.1 < 0.28, "{young:?}");
+        assert!(old.0 > 0.3 && old.1 <= 0.5 && old.1 - old.0 > 0.1, "{old:?}");
     }
 
     #[test]
@@ -1164,7 +1214,7 @@ mod tests {
                 .iter()
                 .filter(|(_, b)| *b == BlockType::Leaves)
                 .count();
-            assert!(leaves > 200, "{:?} has only {leaves} leaves", t.kind);
+            assert!(leaves as i64 > t.trunk * 9, "{:?} {} trunk has only {leaves} leaves", t.kind, t.trunk);
             // the trunk's top is hidden in the leaves, all the way round
             let top = t.base + I64Vec3::Y * (t.trunk - 1);
             assert_eq!(
@@ -1337,7 +1387,7 @@ mod tests {
                 .filter(|(_, b)| *b == BlockType::Leaves)
                 .count();
             assert!(
-                leaves >= 2,
+                leaves >= if t.trunk < 10 { 1 } else { 2 },
                 "{:?} {} trunk: {leaves} leaf cells at four",
                 t.kind,
                 t.trunk
