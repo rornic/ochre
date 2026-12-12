@@ -10,6 +10,7 @@ mod flow;
 pub mod frost;
 pub mod generate;
 pub mod grass;
+pub mod growth;
 pub mod group;
 pub mod horizon;
 pub mod lod;

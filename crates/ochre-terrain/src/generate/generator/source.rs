@@ -9,11 +9,20 @@ use crate::generate::trees::TreeLook;
 use bevy::math::IVec3;
 use bevy::math::{Vec2, Vec3};
 use bevy::platform::collections::HashMap;
-use ochre_base::block::BlockType;
+use ochre_base::block::{BlockType, Face, Tile};
 use ochre_base::terrain_source::SpringPart;
 use ochre_base::WATER_LEVEL;
 use std::cell::OnceCell;
 use std::sync::Arc;
+
+// See `BlockSource::ground`.
+fn ground_at(regions: &RegionStore, x: f64, z: f64) -> Option<Tile> {
+    let terrain = regions.terrain();
+    if terrain.steppe(x, z) {
+        return Some(Tile::SteppeTop);
+    }
+    regions.growth().ground(terrain, x, z).map(|block| block.tile(Face::Top))
+}
 
 pub(super) trait BlockSource {
     fn block(&self, coord: IVec3) -> BlockType;
@@ -89,9 +98,9 @@ pub(super) trait BlockSource {
         1.0
     }
 
-    /// Whether the column is steppe, whose grass ground draws its own texture, see `Tile::SteppeTop`.
-    fn steppe(&self, _x: i32, _z: i32) -> bool {
-        false
+    /// The painting the column's grass ground draws instead of the grass's: the steppe's, or one its game chose (`Growth::ground`).
+    fn ground(&self, _x: i32, _z: i32) -> Option<Tile> {
+        None
     }
 
     /// Blocks from the chunk below-behind to above-ahead, x then z then y, raw (trees not hidden).
@@ -152,8 +161,10 @@ pub(super) enum BoxShape {
     Cuboid,
     // a trunk, bowed by `lean` at its top (in mesh units) and `radius` thick (in mesh units)
     Trunk { lean: Vec2, radius: f32 },
-    // one of the few big cards a far crown is, as wide as the box, facing `facing`
-    Card { facing: Vec3 },
+    // a leaf card as wide as the box, facing `facing` and lit as if facing `shading`
+    Card { facing: Vec3, shading: Vec3 },
+    // a painted branch from the box's middle, running `along` with its edges `across` (in mesh units), lit as if facing `shading`, bending in `segments`
+    Branch { along: Vec3, across: Vec3, shading: Vec3, sprite: Tile, segments: u32 },
 }
 
 // Which of a tree box's faces can be seen.
@@ -187,10 +198,12 @@ pub(super) struct ChunkNeighbourhood<'a> {
     blocks: Vec<BlockType>,
     water: Option<(&'a RegionStore, IVec3)>,
     levels: OnceCell<Vec<Option<FreshColumn>>>,
-    // whether each of the chunk's own columns is steppe, by `x * CHUNK_SIZE + z`; a neighbour's are looked up uncached
-    steppes: OnceCell<Vec<bool>>,
+    // `ground` of each of the chunk's own columns, by `x * CHUNK_SIZE + z`; a neighbour's are looked up uncached
+    grounds: OnceCell<Vec<Option<Tile>>>,
     // the surface of the flowing water in each column it's in, from the chunk's lowest block, see `flow`
     flowing: HashMap<(i32, i32), f32>,
+    // shapes drawn as far trees' are, as the plants on stems standing in the chunk are
+    boxes: Vec<TreeBox>,
 }
 
 impl<'a> ChunkNeighbourhood<'a> {
@@ -246,9 +259,15 @@ impl<'a> ChunkNeighbourhood<'a> {
             blocks,
             water: None,
             levels: OnceCell::new(),
-            steppes: OnceCell::new(),
+            grounds: OnceCell::new(),
             flowing,
+            boxes: Vec::new(),
         }
+    }
+
+    pub(super) fn with_boxes(mut self, boxes: Vec<TreeBox>) -> Self {
+        self.boxes = boxes;
+        self
     }
 
     /// Reads fresh water's surface from `regions` for the chunk whose lowest block is at `origin`.
@@ -374,6 +393,10 @@ impl<'a> ChunkNeighbourhood<'a> {
 }
 
 impl BlockSource for ChunkNeighbourhood<'_> {
+    fn tree_boxes(&self) -> &[TreeBox] {
+        &self.boxes
+    }
+
     fn water_level(&self, x: i32, z: i32) -> Option<f32> {
         self.fresh_at(x, z).map(|fresh| fresh.level)
     }
@@ -402,21 +425,15 @@ impl BlockSource for ChunkNeighbourhood<'_> {
         Some(&self.blocks)
     }
 
-    fn steppe(&self, x: i32, z: i32) -> bool {
+    fn ground(&self, x: i32, z: i32) -> Option<Tile> {
         let size = CHUNK_SIZE as i32;
-        let Some((regions, origin)) = self.water else {
-            return false;
-        };
+        let (regions, origin) = self.water?;
+        let at = |x: i32, z: i32| ground_at(regions, origin.x as f64 + x as f64 + 0.5, origin.z as f64 + z as f64 + 0.5);
         // the sculpted mesh's margin reaches into the neighbours' columns, which are looked up as they're asked for
         if !(0..size).contains(&x) || !(0..size).contains(&z) {
-            return regions.terrain().steppe((origin.x + x) as f64 + 0.5, (origin.z + z) as f64 + 0.5);
+            return at(x, z);
         }
-        self.steppes.get_or_init(|| {
-            let terrain = regions.terrain();
-            (0..size * size)
-                .map(|i| terrain.steppe((origin.x + i / size) as f64 + 0.5, (origin.z + i % size) as f64 + 0.5))
-                .collect()
-        })[(x * size + z) as usize]
+        self.grounds.get_or_init(|| (0..size * size).map(|i| at(i / size, i % size)).collect())[(x * size + z) as usize]
     }
 
     fn flowing(&self, x: i32, z: i32) -> bool {
@@ -515,8 +532,8 @@ impl<S: BlockSource> BlockSource for GridView<'_, S> {
         self.source.forest_shade(position)
     }
 
-    fn steppe(&self, x: i32, z: i32) -> bool {
-        self.source.steppe(x, z)
+    fn ground(&self, x: i32, z: i32) -> Option<Tile> {
+        self.source.ground(x, z)
     }
 
     fn leaf_tint(&self, coord: IVec3) -> Vec3 {
@@ -661,8 +678,8 @@ impl<S: BlockSource> BlockSource for TreeFaces<'_, S> {
         self.source.forest_shade(position)
     }
 
-    fn steppe(&self, x: i32, z: i32) -> bool {
-        self.source.steppe(x, z)
+    fn ground(&self, x: i32, z: i32) -> Option<Tile> {
+        self.source.ground(x, z)
     }
 
     fn neighbourhood(&self) -> Option<&[BlockType]> {

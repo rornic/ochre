@@ -182,7 +182,7 @@ impl BlockType {
                 | BlockType::Heath
                 | BlockType::BigFern
                 | BlockType::LongGrass
-        ) || self.game_slot().and_then(game_block).is_some_and(|b| b.flora)
+        ) || self.game_slot().and_then(game_block).is_some_and(|b| b.flora != Flora::No)
     }
 }
 
@@ -379,9 +379,9 @@ impl Tile {
         matches!(self, Tile::Poppy | Tile::Dandelion | Tile::SteppeFlower)
     }
 
-    // The flora sprites that are `stem_tinted`, a bit each from the first flora's cell up.
+    // The flora sprites whose coloured texels keep their colour under the tint, a bit each from the first flora's cell up: the `stem_tinted` flowers' heads, and any wood a game paints into the shrub, which the engine's has none of.
     pub fn stem_tinted_flora() -> u32 {
-        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
+        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower, Tile::Shrub].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
     }
 
     // The first of the flora sprites, which run up to the game blocks' tiles, see `BlockType::is_flora`.
@@ -461,7 +461,16 @@ pub struct GameBlock {
     pub name: &'static str,
     pub material: &'static str,
     pub glossy: bool,
-    pub flora: bool,
+    pub flora: Flora,
+}
+
+/// What kind of plant a game block is drawn as, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flora {
+    No,
+    Plant,
+    /// A branch held up on a plant's stem (`Growth::plant`): it keeps its size with distance and casts a shadow, and its painting's browns keep their colour under the tint its grey leaves take.
+    Branch,
 }
 
 static GAME_BLOCK_TABLE: std::sync::RwLock<[Option<GameBlock>; GAME_BLOCKS]> = std::sync::RwLock::new([None; GAME_BLOCKS]);
@@ -496,7 +505,16 @@ pub fn game_glossy_slots() -> u32 {
 
 /// Which game slots are flora, a bit each from slot 0 up.
 pub fn game_flora_slots() -> u32 {
-    GAME_BLOCK_TABLE.read().unwrap().iter().enumerate().filter(|(_, b)| b.is_some_and(|b| b.flora)).fold(0, |mask, (i, _)| mask | 1 << i)
+    flora_slots(|f| f != Flora::No)
+}
+
+/// Which game slots are branches, a bit each from slot 0 up.
+pub fn game_branch_slots() -> u32 {
+    flora_slots(|f| f == Flora::Branch)
+}
+
+fn flora_slots(is: impl Fn(Flora) -> bool) -> u32 {
+    GAME_BLOCK_TABLE.read().unwrap().iter().enumerate().filter(|(_, b)| b.is_some_and(|b| is(b.flora))).fold(0, |mask, (i, _)| mask | 1 << i)
 }
 
 /// The materials the game blocks draw, in slot order to the last registered, `None` for a slot in between with none.
@@ -515,7 +533,7 @@ mod tests {
         let block = BlockType::game(15);
         assert_eq!(block.game_slot(), Some(15));
         assert_eq!(BlockType::Marble.game_slot(), None);
-        block.register(super::GameBlock { name: "chert", material: "chert", glossy: true, flora: false });
+        block.register(super::GameBlock { name: "chert", material: "chert", glossy: true, flora: super::Flora::No });
         assert_eq!(super::game_glossy_slots() & (1 << 15), 1 << 15);
         assert_eq!(block.name(), "chert");
         assert!(block.is_solid() && block.is_opaque() && block.is_breakable() && !block.is_flora());
@@ -529,10 +547,11 @@ mod tests {
     #[test]
     fn a_game_flora_block_is_a_plant_drawing_its_own_layer_as_foliage() {
         let block = BlockType::game(14);
-        block.register(super::GameBlock { name: "reed", material: "reed", glossy: false, flora: true });
+        block.register(super::GameBlock { name: "reed", material: "reed", glossy: false, flora: super::Flora::Branch });
         assert!(block.is_flora() && !block.is_solid() && !block.is_opaque() && block.is_breakable());
         assert_eq!((block.light_opacity(), block.occlusion_weight()), (0, 0.0));
         assert_eq!(super::game_flora_slots() & (1 << 14), 1 << 14);
+        assert_eq!(super::game_branch_slots() & (1 << 14 | 1 << 15), 1 << 14);
         assert_eq!(block.tile(Face::Side).foliage_layer(), Some(MATERIAL_LAYERS as u8 + 14));
         assert_eq!(block.tile(Face::Side).material_layer(), None);
         assert_eq!(BlockType::game(13).tile(Face::Side).foliage_layer(), None);

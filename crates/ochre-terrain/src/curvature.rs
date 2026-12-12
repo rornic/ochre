@@ -89,6 +89,8 @@ pub struct Curvature {
     pub fog_layers: [f32; 20],
     /// Where the grass carpet is pressed aside, see `carpet::part_carpet`: per press its x and z, radius and strength, with `sway[1]` how many are in use.
     pub parting: [f32; 4 * PARTINGS],
+    /// The height of the feet of what pressed each of `parting`, so what stands over it parts by how far up it is.
+    pub parting_feet: [f32; PARTINGS],
 }
 
 /// The most places the carpet can be pressed aside at once (`curvature.wesl`'s `parting`).
@@ -96,7 +98,7 @@ pub const PARTINGS: usize = 128;
 
 impl FromWorld for Curvature {
     fn from_world(world: &mut World) -> Self {
-        let buffer = ShaderBuffer::new(vec![0.0f32; 296 + 4 * PARTINGS], RenderAssetUsages::default());
+        let buffer = ShaderBuffer::new(vec![0.0f32; 296 + 5 * PARTINGS], RenderAssetUsages::default());
         Self {
             buffer: world.resource_mut::<Assets<ShaderBuffer>>().add(buffer),
             last: [0.0; 4],
@@ -105,6 +107,7 @@ impl FromWorld for Curvature {
             sway: [1.0, 0.0, 0.0, 0.0],
             fog_layers: [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             parting: [0.0; 4 * PARTINGS],
+            parting_feet: [0.0; PARTINGS],
         }
     }
 }
@@ -131,6 +134,7 @@ fn update_curvature(
         buffer.extend_from_slice(&curvature.sway);
         buffer.extend_from_slice(&curvature.fog_layers);
         buffer.extend_from_slice(&curvature.parting);
+        buffer.extend_from_slice(&curvature.parting_feet);
     }
     curvature.last = now;
 }

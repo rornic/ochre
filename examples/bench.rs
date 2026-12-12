@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use bevy::math::I64Vec3;
 use ochre_base::terrain_source::TerrainSource;
 use ochre_terrain::chunk::{ChunkCoordinate, ChunkData, CHUNK_SIZE};
-use ochre_terrain::generate::generator::{carpet_mesh, generate_chunk, generate_chunk_mesh_with, generate_lod_mesh};
+use ochre_terrain::generate::generator::{bush_cards_mesh, carpet_mesh, generate_chunk, generate_chunk_mesh_with, generate_lod_mesh};
 use ochre_terrain::generate::region_store::RegionStore;
 use ochre_terrain::lod::LodKey;
 use ochre_world::worldmap::{WorldConfig, WorldTerrain};
@@ -138,10 +138,12 @@ fn chunks(regions: &Arc<RegionStore>, spawn: I64Vec3) {
     let mut best = Duration::MAX;
     for _ in 0..3 {
         let start = Instant::now();
-        vertices = grounds.iter().filter_map(|g| carpet_mesh(g, regions.terrain(), &[])).map(|m| m.count_vertices()).sum();
+        vertices = grounds.iter().filter_map(|g| carpet_mesh(g, regions, &[])).map(|m| m.count_vertices()).sum();
         best = best.min(start.elapsed());
     }
     println!("{:>16}: {best:>8.1?} best of 3, {} chunks, {vertices} vertices", "carpets", grounds.len());
+    let cards: usize = grounds.iter().filter_map(|g| bush_cards_mesh(g, regions, &[])).map(|m| m.count_vertices()).sum();
+    println!("{:>16}: {cards} vertices", "bush cards");
 }
 
 // Best of 3 per level, after a first pass that fills the regions and column grids neighbouring nodes share.

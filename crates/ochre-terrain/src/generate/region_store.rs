@@ -7,6 +7,7 @@ use ochre_base::block::BlockType;
 use super::columns::{ChunkColumns, ColumnCache, ColumnGrid};
 use super::region::{compute_region, Region, RegionCoord, REGION_SIZE};
 use super::trees::TreeGround;
+use crate::growth::{Growth, NoGrowth};
 use crate::lod::LodKey;
 use ochre_base::biome::BiomeId;
 use ochre_base::terrain_source::{SpringPart, TerrainSource};
@@ -82,6 +83,7 @@ pub trait Stamp: Send + Sync {
 pub struct RegionStore {
     noise: Arc<dyn TerrainSource>,
     stamp: OnceLock<Arc<dyn Stamp>>,
+    growth: OnceLock<Arc<dyn Growth>>,
     // which slots exist, held only briefly: never while a region is computed
     lru: RwLock<RegionLru>,
     columns: ColumnCache,
@@ -94,6 +96,7 @@ impl RegionStore {
         Self {
             noise,
             stamp: OnceLock::new(),
+            growth: OnceLock::new(),
             lru: RwLock::new(RegionLru::new(RESIDENT_REGION_CAP)),
             columns: ColumnCache::default(),
             hidden_far_trees: RwLock::default(),
@@ -107,6 +110,15 @@ impl RegionStore {
     /// Sets what a game stamps into every chunk and LOD node generated from now on; set it before any are, as only the first is kept.
     pub fn set_stamp(&self, stamp: Arc<dyn Stamp>) {
         let _ = self.stamp.set(stamp);
+    }
+
+    /// Sets what a game grows on the land; set it before any chunk is generated, as only the first is kept.
+    pub fn set_growth(&self, growth: Arc<dyn Growth>) {
+        let _ = self.growth.set(growth);
+    }
+
+    pub fn growth(&self) -> &dyn Growth {
+        self.growth.get().map_or(&NoGrowth, |g| &**g)
     }
 
     /// Leaves the tree whose trunk stands in `column` out of LOD nodes meshed from now on, as when a game has taken it out of its chunks with block edits; `LodLoader::remesh_around` redraws nodes already built.
@@ -224,6 +236,10 @@ pub fn bed_top(ground: f32, surface: f32) -> i64 {
 }
 
 impl HeightSampler<'_> {
+    pub(crate) fn growth(&self) -> &dyn Growth {
+        self.store.growth()
+    }
+
     pub fn height(&mut self, world_x: i64, world_z: i64) -> f64 {
         let coord = RegionCoord::from_world(world_x, world_z);
         let origin = coord.origin();

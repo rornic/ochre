@@ -2,7 +2,10 @@ use super::buffers::{ChunkMeshes, GrassTint, MeshStyle};
 use super::carpet::carpet_ground;
 use super::flora::{flora_at, steppe_bare};
 use super::mesh::mesh_blocks_with;
-use super::source::{BlockSource, ChunkNeighbourhood};
+use super::lod::plant_boxes;
+use super::source::{BlockSource, ChunkNeighbourhood, TreeBox};
+use crate::generate::trees::TreeGround;
+use bevy::math::I64Vec3;
 use super::terrain::{
     block_gradient, column_block, cut_cliff, face_slope, ground_top, rocked, soil_depth,
     under_grass,
@@ -24,7 +27,7 @@ use crate::generate::columns::ChunkColumns;
 use ochre_base::biome::Biomes;
 use crate::generate::trees::TREE_HEIGHT;
 use bevy::math::I64Vec2;
-use bevy::math::IVec3;
+use bevy::math::{IVec3, Vec3};
 use ochre_base::block::BlockType;
 use ochre_base::relief::{cliff_density, cliff_reach_boosted};
 use ochre_base::terrain_source::SpringPart;
@@ -402,10 +405,10 @@ pub fn generate_chunk_mesh_with(
     regions: &RegionStore,
     tree_shapes: bool,
 ) -> ChunkMeshes {
-    let noise = regions.terrain();
     let source = ChunkNeighbourhood::new(&chunk, &adjacent_chunks)
-        .with_water(regions, (coord.0 * CHUNK_SIZE as i64).as_ivec3());
-    let tint = GrassTint::new(noise, (coord.0 * CHUNK_SIZE as i64).as_vec3(), 1.0);
+        .with_water(regions, (coord.0 * CHUNK_SIZE as i64).as_ivec3())
+        .with_boxes(chunk_plants(&chunk, coord.0 * CHUNK_SIZE as i64, regions));
+    let tint = GrassTint::new(regions, (coord.0 * CHUNK_SIZE as i64).as_vec3(), 1.0);
     // worked out only once there's a face to light: buried and empty chunks have none
     let light = LazyCell::new(|| {
         let mut light = neighbourhood_light(&source, coord);
@@ -429,6 +432,29 @@ pub fn generate_chunk_mesh_with(
         &light,
         |floor| if chunk.cover.is_empty() { None } else { carpet_ground(&chunk, origin, &source, &light, floor) },
     )
+}
+
+// The plants on stems whose feet stand on the chunk's grass, from the chunk's lowest block `origin`.
+fn chunk_plants(chunk: &ChunkData, origin: I64Vec3, regions: &RegionStore) -> Vec<TreeBox> {
+    if chunk.cover.is_empty() {
+        return Vec::new();
+    }
+    let (min, land, growth, mut ground) = (I64Vec2::new(origin.x, origin.z), regions.terrain(), regions.growth(), regions.sampler());
+    growth
+        .plants(land, min, min + CHUNK_SIZE as i64, 1)
+        .into_iter()
+        .filter_map(|at| {
+            let (x, z) = ((at.x - origin.x) as u16, (at.y - origin.z) as u16);
+            // standing on the chunk's own ground, the top of the block under the air cell its cover is kept by
+            let &(cell, _) = chunk.cover.iter().find(|(cell, _)| cell.x == x && cell.z == z)?;
+            if TreeGround::wet(&mut ground, at.x, at.y) || TreeGround::rocky(&mut ground, at.x, at.y) {
+                return None;
+            }
+            let foot = Vec3::new(at.x as f32 + 0.5, (origin.y + cell.y as i64) as f32, at.y as f32 + 0.5);
+            Some(plant_boxes(growth.plant(land, foot, 1), origin, 1))
+        })
+        .flatten()
+        .collect()
 }
 
 // The logs in the chunk and the layer of blocks round it, which are the ones its faces and plants touch.

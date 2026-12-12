@@ -1,6 +1,6 @@
 // ChunkMaterial's bindings and foliage lookups, shared by its main and shadow passes.
 
-import super::foliage::{is_flora, is_game_flora};
+import super::foliage::{is_branch, is_flora, is_game_flora};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material_color: vec4<f32>;
 
@@ -67,7 +67,7 @@ const BIG_FLORA_MAX_LEVEL: f32 = 5.0;
 const BIG_FLORA_CUT_FAR: f32 = 0.3;
 
 fn is_big_flora_cell(vertex_alpha: f32) -> bool {
-    return vertex_alpha > f32(constants::FIRST_BIG_FLORA_CELL) - 0.5 && vertex_alpha < f32(constants::FIRST_GAME_CELL) - 0.5;
+    return (vertex_alpha > f32(constants::FIRST_BIG_FLORA_CELL) - 0.5 && vertex_alpha < f32(constants::FIRST_GAME_CELL) - 0.5) || is_branch(vertex_alpha);
 }
 
 // A leaf or plant's alpha from mip `level`, which averages away holes under the footprint; scaled by `foliage_cut`.

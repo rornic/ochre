@@ -42,6 +42,7 @@ Every plugin but the terrain's can be left out: one that reads another's resourc
 ## Where things are
 
 - Terrain generation: `ochre-terrain/src/generate/` (columns, regions, trees, light), meshing in `generate/generator/`.
+- What a game grows on the land (plants on stems, carpet bushes, ground paintings, tree shapes): the `Growth` trait in `ochre-terrain/src/growth.rs`, see `docs/climate.md`.
 - LODs: `ochre-terrain/src/lod/`. Chunk streaming: `chunk_loader.rs`. Both run on `TerrainPlugin`.
 - World map pipeline: `ochre-world/src/worldmap/` (tectonics, erosion, hydrology, water, climate, then `source.rs` as the `TerrainSource`).
 - Known issues, with what is known and what is a guess: `docs/issues.md`. Delete an entry in the commit that fixes it.

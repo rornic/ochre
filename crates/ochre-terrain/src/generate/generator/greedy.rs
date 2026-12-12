@@ -40,8 +40,8 @@ pub(super) struct FaceCell {
     pub(super) span: Option<[f32; 2]>,
     // grass or rock whose tint varies across the world, which its faces must not merge over, see `GrassTint::varied_at`
     pub(super) varied: bool,
-    // grass on steppe, top and sides, which draws the steppe's own ground, see `Tile::SteppeTop`
-    pub(super) steppe: bool,
+    // what grass ground draws, top and sides, instead of the grass's painting, see `BlockSource::ground`
+    pub(super) ground: Option<Tile>,
 }
 
 impl FaceCell {
@@ -69,7 +69,7 @@ impl FaceCell {
             && self.span == other.span
             && !self.varied
             && !other.varied
-            && self.steppe == other.steppe
+            && self.ground == other.ground
             && self.even_along(corners, axis)
     }
 }
@@ -235,7 +235,7 @@ pub(super) fn mesh_opaque_greedy(
             Some(FaceCell {
                 span,
                 varied: block == BlockType::Grass && grass_tint.varied_at(coord.as_vec3()),
-                steppe: textured && block == BlockType::Grass && source.steppe(coord.x, coord.z),
+                ground: if textured && block == BlockType::Grass { source.ground(coord.x, coord.z) } else { None },
                 block,
                 tint: if block == BlockType::Leaves {
                     source.leaf_tint(coord)
@@ -265,7 +265,7 @@ pub(super) fn mesh_opaque_greedy(
             let origin = at.as_vec3();
             let tile = if textured {
                 match cell.block.tile(Face::of_normal_y(normal.y as f32)) {
-                    Tile::GrassTop | Tile::GrassSide if cell.steppe => Tile::SteppeTop,
+                    grass @ (Tile::GrassTop | Tile::GrassSide) => cell.ground.unwrap_or(grass),
                     tile => tile,
                 }
             } else {

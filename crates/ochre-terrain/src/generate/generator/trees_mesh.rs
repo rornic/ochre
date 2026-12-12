@@ -1,6 +1,6 @@
 use super::buffers::{stored_normal, GrassTint, MeshBuffers, UNFOLDED};
 
-use super::mesh::{between, hash01};
+use super::mesh::{between, flora_height_code, hash01};
 use super::shading::face_light;
 use super::source::{BlockSource, BoxShape, TreeBox, TreeFaces};
 use crate::generate::light::SkyLight;
@@ -102,7 +102,7 @@ struct Segment {
 
 struct Drawing<'a, L: Deref<Target = SkyLight>> {
     buffers: &'a mut MeshBuffers,
-    grass_tint: &'a GrassTint,
+    grass_tint: &'a GrassTint<'a>,
     light: &'a L,
 }
 
@@ -152,13 +152,16 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
         let long = *axis;
         let side = 2.0 * radius * libm::sinf(TAU / (2.0 * SIDES as f32));
         // painted bark takes its texture in blocks: round by arc length, along from the world's own coordinates
-        let down = |p: Vec3| {
+        let along = |p: Vec3| {
             if axis.x == 0.0 && axis.z == 0.0 {
                 -(origin.y + p.y)
             } else {
                 (origin + p).dot(*axis)
             }
         };
+        // whole repeats off, as packing shares one range over a mesh's uvs and far from the origin these cost all the rest their precision
+        let repeats = (along(from[0]) / PERIOD_WRAP).floor() * PERIOD_WRAP;
+        let down = |p: Vec3| along(p) - repeats;
         let bark = BlockType::Log.tile(Face::Side);
         for k in 0..SIDES {
             let next = (k + 1) % SIDES;
@@ -184,15 +187,17 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
             );
         }
         let end = BlockType::Log.tile(Face::Top);
-        let flat = |p: Vec3| {
-            let at = origin + p;
+        // one wrap for the whole cap, so no corner of it lands a repeat from the rest
+        let repeats_at = |p: Vec3| ((origin + p) / PERIOD_WRAP).floor() * PERIOD_WRAP;
+        let flat = |p: Vec3, repeats: Vec3| {
+            let at = origin + p - repeats;
             let (x, y, z) = (axis.x.abs(), axis.y.abs(), axis.z.abs());
             if y >= x && y >= z {
-                [UNFOLDED + at.x.rem_euclid(PERIOD_WRAP), at.z]
+                [UNFOLDED + at.x, at.z]
             } else if x >= z {
-                [UNFOLDED + at.y.rem_euclid(PERIOD_WRAP), at.z]
+                [UNFOLDED + at.y, at.z]
             } else {
-                [UNFOLDED + at.x.rem_euclid(PERIOD_WRAP), at.y]
+                [UNFOLDED + at.x, at.y]
             }
         };
         for (corners, outward, capped) in [(to, long, caps[1]), (from, -long, caps[0])] {
@@ -202,7 +207,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
             // the octagon as three quads from its first corner
             for [a, b, c, d] in [[0, 1, 2, 3], [0, 3, 4, 5], [0, 5, 6, 7]] {
                 let points = [corners[a], corners[b], corners[d], corners[c]];
-                self.quad(points, points.map(flat), outward, end, 1.0, lit);
+                self.quad(points, points.map(|p| flat(p, repeats_at(corners[0]))), outward, end, 1.0, lit);
             }
         }
     }
@@ -340,6 +345,13 @@ pub(super) fn card(world: IVec3, middle: Vec3, open: Vec3, crown: Crown, scale: 
 
 // How many sides a far tree's shapes have, seen from too far for more to count.
 const FAR_SIDES: usize = 8;
+const THIN_STEM: f32 = 0.15;
+const THIN_SIDES: usize = 6;
+// A plant's stem is marked by this over its bark's cell, under the 0.5 every reader rounds away, so `foliage.wesl` parts it round a body as one piece, its uvs the way to its middle, and has a ring every so many blocks to bend at.
+pub(super) const STEM_MARK: f32 = 0.25;
+const STEM_RING: f32 = 0.5;
+// How far it reaches straight down past its foot, in blocks, as the ground is drawn up to about a block under its blocks' tops.
+const STEM_ROOT: f32 = 1.5;
 
 // One ring of a far trunk: its middle and its radii across x and z.
 #[derive(Clone, Copy)]
@@ -348,23 +360,48 @@ struct FarRing {
     radius: Vec2,
 }
 
-/// Draws `tree_box`, not a cuboid, as what it stands for: a bowed trunk prism or crown card; `cell` blocks a cell.
+// How far a branch's tip droops and how dark its foot is, against its length and its tip.
+const BRANCH_DROOP: f32 = 0.12;
+const BRANCH_FOOT: f32 = 0.7;
+
+// A painted branch from `foot`, its sprite's foot there and its tip at the end of `along`, so `foliage.wesl` swings it about its root.
+#[allow(clippy::too_many_arguments)]
+fn branch(buffers: &mut MeshBuffers, foot: Vec3, (along, across, shading): (Vec3, Vec3, Vec3), (sprite, segments): (Tile, u32), tint: Vec3, cell: f32, light: f32) {
+    let length = along.length();
+    let alpha = sprite.atlas_cell() + flora_height_code(length * cell);
+    let mut vertices = Vec::new();
+    for k in 0..=segments {
+        let t = k as f32 / segments as f32;
+        let at = foot + along * t - Vec3::Y * (BRANCH_DROOP * length * t * t);
+        let colour = (tint * between((BRANCH_FOOT, 1.0), t)).extend(alpha).to_array();
+        vertices.extend([(at - across, shading, [0.0, 1.0 - t], colour), (at + across, shading, [1.0, 1.0 - t], colour)]);
+    }
+    let triangles: Vec<[u32; 3]> = (0..segments).flat_map(|k| [[2 * k, 2 * k + 2, 2 * k + 1], [2 * k + 1, 2 * k + 2, 2 * k + 3]]).collect();
+    buffers.push_double_sided_mesh(&vertices, light, &triangles);
+}
+
+/// Draws `tree_box`, not a cuboid, as what it stands for: a bowed trunk prism, crown card or leafy branch; `cell` blocks a cell.
 pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec3, cell: f32, light: f32) {
     let (min, max) = (tree_box.min, tree_box.max);
     let (centre, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    if let BoxShape::Card { facing } = tree_box.shape {
+    if let BoxShape::Branch { along, across, shading, sprite, segments } = tree_box.shape {
+        branch(buffers, centre, (along, across, shading), (sprite, segments), tint, cell, light);
+        return;
+    }
+    if let BoxShape::Card { facing, shading } = tree_box.shape {
         // one of a far crown's few cards, in a fan like a near one, hashed by where it is
         let world = (centre * 16.0).as_ivec3();
         let (right, up) = card_frame(facing, hash01(world, 95));
         let outline = card_outline(world, centre, right, up, half.x);
         let colour = tint.extend(tree_box.block.tile(Face::Side).atlas_cell()).to_array();
-        let mut vertices = vec![(centre, facing, [0.0, 0.0], colour)];
-        for corner in outline {
+        let mut vertices = vec![(centre, shading, [0.0, 0.0], colour)];
+        for &corner in &outline {
             let from = corner - centre;
-            vertices.push((corner, facing, [from.dot(right) * cell, from.dot(up) * cell], colour));
+            vertices.push((corner, shading, [from.dot(right) * cell, from.dot(up) * cell], colour));
         }
-        let triangles: Vec<[u32; 3]> = (0..RIM as u32)
-            .map(|k| [0, 1 + k, 1 + (k + 1) % RIM as u32])
+        let rim = outline.len() as u32;
+        let triangles: Vec<[u32; 3]> = (0..rim)
+            .map(|k| [0, 1 + k, 1 + (k + 1) % rim])
             .collect();
         buffers.push_double_sided_mesh(&vertices, light, &triangles);
         return;
@@ -372,18 +409,27 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     let BoxShape::Trunk { lean, radius } = tree_box.shape else {
         return;
     };
+    // a stem thinner than `THIN_STEM` blocks reads as round with fewer sides
+    let thin = radius * cell < THIN_STEM;
+    let sides = if thin { THIN_SIDES } else { FAR_SIDES };
+    let narrows = if thin { 1.1 } else { 0.4 };
     // three rings so the bow shows, narrowing a little up the trunk, and a cap on its top
-    let rings: Vec<FarRing> = [0.0f32, 0.5, 1.0]
-        .map(|t| {
+    let steps = if thin { ((max.y - min.y) * cell / STEM_RING).ceil().max(2.0) as usize } else { 2 };
+    let mut rings: Vec<FarRing> = (0..=steps)
+        .map(|k| {
+            let t = k as f32 / steps as f32;
             let off = lean * t * t;
             FarRing {
                 centre: Vec3::new(centre.x + off.x, min.y + (max.y - min.y) * t, centre.z + off.y),
-                radius: Vec2::splat(radius * (1.2 - 0.4 * t)),
+                radius: Vec2::splat(radius * (1.2 - narrows * t)),
             }
         })
-        .to_vec();
+        .collect();
+    if thin {
+        rings.insert(0, FarRing { centre: rings[0].centre - Vec3::Y * STEM_ROOT / cell, ..rings[0] });
+    }
     let top = Vec3::new(centre.x + lean.x, max.y, centre.z + lean.y);
-    let side = tree_box.block.tile(Face::Side).atlas_cell();
+    let side = tree_box.block.tile(Face::Side).atlas_cell() + if thin { STEM_MARK } else { 0.0 };
     let end = tree_box.block.tile(Face::Top).atlas_cell();
     let colour = |cell: f32| tint.extend(cell).to_array();
     let blocks = |units: f32| units * cell;
@@ -392,32 +438,38 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     for ring in &rings {
         // painted textures take blocks: round by arc length, and up from the shape's foot
         let round = blocks(TAU * 0.5 * (ring.radius.x + ring.radius.y));
-        for k in 0..=FAR_SIDES {
-            let (sin, cos) = libm::sincosf(k as f32 / FAR_SIDES as f32 * TAU);
+        for k in 0..=sides {
+            let (sin, cos) = libm::sincosf(k as f32 / sides as f32 * TAU);
             let at = ring.centre + Vec3::new(cos * ring.radius.x, 0.0, sin * ring.radius.y);
             let normal = Vec3::new(cos, 0.0, sin);
+            let to_middle = (ring.centre - at) * cell;
             vertices.push((
                 at,
                 normal,
-                [k as f32 / FAR_SIDES as f32 * round, blocks(at.y - min.y)],
+                if thin { [to_middle.x, to_middle.z] } else { [k as f32 / sides as f32 * round, blocks(at.y - min.y)] },
                 // the near trunk's sides at their mean tone, so it doesn't pale where the far one takes over
                 (tint * between(FACET_TONE, 0.5)).extend(side).to_array(),
             ));
         }
     }
-    let across = FAR_SIDES as u32 + 1;
+    let across = sides as u32 + 1;
     for i in 0..rings.len() as u32 - 1 {
-        for k in 0..FAR_SIDES as u32 {
+        for k in 0..sides as u32 {
             let (a, c) = (i * across + k, (i + 1) * across + k);
             triangles.push([a, c, a + 1]);
             triangles.push([a + 1, c, c + 1]);
         }
     }
+    // a thin stem comes to a point in its leaves, so it needs no cap
+    if thin {
+        buffers.push_double_sided_mesh(&vertices, light, &triangles);
+        return;
+    }
     // a cap is a fan from a pole to the top ring
     let ring = rings.len() as u32 - 1;
     let hub = vertices.len() as u32;
     vertices.push((top, Vec3::Y, [0.0, blocks(top.y - min.y)], colour(end)));
-    for k in 0..FAR_SIDES as u32 {
+    for k in 0..sides as u32 {
         triangles.push([hub, ring * across + k, ring * across + k + 1]);
     }
     buffers.push_double_sided_mesh(&vertices, light, &triangles);
@@ -443,6 +495,11 @@ pub(super) fn mesh_trees<S: BlockSource>(
         let centre = coord.as_vec3();
         let trunk = faces.tree_look(coord).filter(|look| look.in_trunk(coord));
         if let Some(look) = trunk {
+            // a trunk several blocks across is one shape round its middle, drawn by the log at its corner
+            if coord.x != libm::roundf(look.base.x) as i32 || coord.z != libm::roundf(look.base.z) as i32 {
+                continue;
+            }
+            let centre = Vec3::new(look.axis.x, centre.y, look.axis.y);
             let radius = look.radius;
             let grounded = !faces.is_log(coord - IVec3::Y);
             let foot = if grounded {
@@ -599,8 +656,19 @@ pub(super) fn mesh_trees<S: BlockSource>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generate::generator::source::BoxFaces;
     use crate::generate::trees::{Tree, TreeKind, TreeTints, MAX_LEAN};
     use bevy::math::I64Vec3;
+
+    #[test]
+    fn a_thin_stem_goes_down_into_the_ground_under_its_foot() {
+        let stem = TreeBox { min: Vec3::ZERO, max: Vec3::new(0.2, 4.0, 0.2), block: BlockType::Log, tint: Vec3::ONE, faces: BoxFaces::Sides, taper: 0.0, shape: BoxShape::Trunk { lean: Vec2::X, radius: 0.1 } };
+        let mut buffers = MeshBuffers::default();
+        far_shape(&mut buffers, &stem, Vec3::ONE, 1.0, 1.0);
+        let low = buffers.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        assert_eq!(low, -STEM_ROOT);
+        assert!(buffers.vertices.iter().filter(|v| v.position[1] <= 0.0).all(|v| (v.position[0] - 0.1).abs() < 0.2), "its root stands straight under its foot");
+    }
 
     #[test]
     fn a_trunk_starts_straight_leans_a_little_more_each_block_and_never_past_the_cap() {
