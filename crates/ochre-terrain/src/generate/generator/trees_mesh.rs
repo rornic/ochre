@@ -342,6 +342,9 @@ pub(super) fn card(world: IVec3, middle: Vec3, open: Vec3, crown: Crown, scale: 
 const FAR_SIDES: usize = 8;
 const THIN_STEM: f32 = 0.15;
 const THIN_SIDES: usize = 6;
+// A thicket's stem is marked by this over its bark's cell, under the 0.5 every reader rounds away, so `foliage.wesl` parts it round a body, and has a ring every so many blocks to bend at.
+const THICKET_STEM_MARK: f32 = 0.25;
+const STEM_RING: f32 = 0.8;
 
 // One ring of a far trunk: its middle and its radii across x and z.
 #[derive(Clone, Copy)]
@@ -405,17 +408,19 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     let sides = if thin { THIN_SIDES } else { FAR_SIDES };
     let narrows = if thin { 1.1 } else { 0.4 };
     // three rings so the bow shows, narrowing a little up the trunk, and a cap on its top
-    let rings: Vec<FarRing> = [0.0f32, 0.5, 1.0]
-        .map(|t| {
+    let steps = if thin { ((max.y - min.y) * cell / STEM_RING).ceil().max(2.0) as usize } else { 2 };
+    let rings: Vec<FarRing> = (0..=steps)
+        .map(|k| {
+            let t = k as f32 / steps as f32;
             let off = lean * t * t;
             FarRing {
                 centre: Vec3::new(centre.x + off.x, min.y + (max.y - min.y) * t, centre.z + off.y),
                 radius: Vec2::splat(radius * (1.2 - narrows * t)),
             }
         })
-        .to_vec();
+        .collect();
     let top = Vec3::new(centre.x + lean.x, max.y, centre.z + lean.y);
-    let side = tree_box.block.tile(Face::Side).atlas_cell();
+    let side = tree_box.block.tile(Face::Side).atlas_cell() + if thin { THICKET_STEM_MARK } else { 0.0 };
     let end = tree_box.block.tile(Face::Top).atlas_cell();
     let colour = |cell: f32| tint.extend(cell).to_array();
     let blocks = |units: f32| units * cell;

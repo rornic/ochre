@@ -9,7 +9,7 @@ import super::block_texture::{
     material_sample, material_triplanar, material_uv, triplanar_footprint,
 };
 import super::hash::value_noise;
-import super::foliage::{card_uv, edge_on, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint};
+import super::foliage::{card_uv, given_up, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
 import super::terrain_detail::surface_detail;
@@ -382,7 +382,7 @@ fn fragment(
     if threshold < material_fade.x || threshold >= material_fade.y {
         discard;
     }
-    if edge_on(in.color.a, in.uv, threshold) {
+    if given_up(in.color.a, world_position, in.uv, threshold) {
         discard;
     }
     // the holes in leaves: this shader replaces Bevy's, so must cut out alpha-masked texels itself

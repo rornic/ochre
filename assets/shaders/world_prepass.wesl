@@ -8,7 +8,7 @@ import bevy_pbr::{
 import bevy_render::globals::Globals;
 import super::block_texture::{block_alpha_at, foliage_level, material_fade};
 import super::dither::dither_threshold;
-import super::foliage::{card_uv, edge_on, is_flora, is_leaf, is_spray, leaf_holes_filled, swayed, trodden};
+import super::foliage::{card_uv, given_up, is_flora, is_leaf, is_spray, leaf_holes_filled, swayed, trodden};
 import super::curvature::{curved, curved_last, eye};
 
 // the prepass's view bindings are the view and then the frame's globals, see Bevy's `PrepassPipeline`
@@ -95,7 +95,7 @@ fn cut_level(in: prepass_io::VertexOutput) -> f32 {
 fn cut_leaf_holes(in: prepass_io::VertexOutput) {
 @if(!NON_CUTOUT) {
 @if(!VIEW_PROJECTION_ORTHOGRAPHIC) {
-    if edge_on(in.color.a, in.uv, dither_threshold(in.position.xy)) {
+    if given_up(in.color.a, in.world_position.xyz, in.uv, dither_threshold(in.position.xy)) {
         discard;
     }
 }

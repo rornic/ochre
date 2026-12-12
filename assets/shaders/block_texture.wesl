@@ -110,7 +110,7 @@ fn block_sample(uv: vec2<f32>, vertex_alpha: f32, footprint: BlockFootprint) -> 
 
 // The painted material layer each atlas cell draws, -1 for the leaves, flora and water: `Tile::material_layer`,
 // which a test checks this against.
-const MATERIAL_LAYER_TABLE: array<i32, 42> = array<i32, 42>(
+const MATERIAL_LAYER_TABLE: array<i32, 43> = array<i32, 43>(
     9, // stone
     1, // grass top
     2, // sand
@@ -141,6 +141,7 @@ const MATERIAL_LAYER_TABLE: array<i32, 42> = array<i32, 42>(
     20, // compacted granite
     21, // compacted shale
     35, // steppe top
+    36, // forest floor
     -1, // tall grass
     -1, // fern
     -1, // poppy
@@ -266,7 +267,7 @@ fn block_mean(vertex_alpha: f32) -> vec4<f32> {
     if vertex_alpha > f32(constants::FIRST_GAME_CELL) - 0.5 {
         return material_color * vec4<f32>(textureSampleLevel(materials, materials_sampler, vec2<f32>(0.5), material_layer(vertex_alpha), 9.0).rgb, 1.0);
     }
-    var means = array<vec3<f32>, 42>(
+    var means = array<vec3<f32>, 43>(
         vec3<f32>(0.0794, 0.0919, 0.1288), // stone
         vec3<f32>(0.4989, 0.4989, 0.4989), // grass top
         vec3<f32>(0.7134, 0.4024, 0.2341), // sand
@@ -297,6 +298,7 @@ fn block_mean(vertex_alpha: f32) -> vec4<f32> {
         vec3<f32>(0.2386, 0.2275, 0.2477), // compacted granite
         vec3<f32>(0.0572, 0.0660, 0.0918), // compacted shale
         vec3<f32>(0.4824, 0.4798, 0.4874), // steppe top
+        vec3<f32>(0.0861, 0.0515, 0.0266), // forest floor
         vec3<f32>(0.4945, 0.4945, 0.4945), // tall grass
         vec3<f32>(0.3000, 0.3000, 0.3000), // fern
         vec3<f32>(0.5324, 0.1760, 0.1662), // poppy

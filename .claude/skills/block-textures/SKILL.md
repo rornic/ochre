@@ -79,7 +79,7 @@ To redraw one plant and leave the other layers as committed: `python foliage.py 
 
 ## Steppe ground
 
-`steppe_top` is the one painted layer SDXL doesn't make: `python steppe_ground.py` draws it from `dirt.png` and `grass_top.png` (earthy mottling, grit, a trace of the grass layer's leaves, sparse rust and pale pebbles worked out against the steppe's golden tint), grey at GrassTop's linear mean so the grass tint colours it, and writes `assets/textures/materials/steppe_top.png`. It is the last entry of `MATERIAL_FILES`, after the foliage, and its tile's atlas cell is a placeholder copy of GrassTop's. `pack.py` leaves its `block_mean` row alone: it is the layer's own mean, which the script prints, and a test checks it.
+Two ground layers SDXL doesn't make are drawn by script: `python forest_floor.py` draws `forest_floor`, mud with dead leaves and twigs on it (its colours, count and sizes are at its top; copy the mean it prints into `block_mean`), and `steppe_top`: `python steppe_ground.py` draws it from `dirt.png` and `grass_top.png` (earthy mottling, grit, a trace of the grass layer's leaves, sparse rust and pale pebbles worked out against the steppe's golden tint), grey at GrassTop's linear mean so the grass tint colours it, and writes `assets/textures/materials/steppe_top.png`. Both are the last entries of `MATERIAL_FILES`, after the foliage, and `steppe_top`'s tile's atlas cell is a placeholder copy of GrassTop's. `pack.py` leaves its `block_mean` row alone: it is the layer's own mean, which the script prints, and a test checks it.
 
 ## Foliage
 

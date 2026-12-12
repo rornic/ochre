@@ -4,6 +4,7 @@ use super::source::BlockSource;
 use crate::chunk::ChunkData;
 use crate::floor::Floor;
 use crate::generate::light::{SkyLight, MAX_LIGHT};
+use crate::generate::thickets::leaf_tint;
 use crate::grass::{grass_at, scrub_in, scrub_stature, smoothstep, tall_scrub_in, Country, Cover, Place};
 use bevy::math::{IVec3, Vec2, Vec3};
 use bevy::render::mesh::Mesh;
@@ -49,8 +50,8 @@ const SCRUB_HALF_WIDTH: (f32, f32) = (0.4, 0.55);
 const SCRUB_LEAN: f32 = 0.35;
 // Bushes over this tall stand in three segments, others in two, so they bend round a body as a stem does.
 const SCRUB_TALL: f32 = 1.6;
-// needs feel check: a bush's leaves against the grass's tint, and how dark its foot
-const SCRUB_TINT: Vec3 = Vec3::new(0.78, 0.9, 0.66);
+// needs feel check: how bright a bush's leaves, of the thickets' kinds, are against theirs, and how dark its foot
+const SCRUB_TINT: f32 = 0.88;
 const SCRUB_ROOT: f32 = 0.45;
 // needs feel check: how far each bush's colour strays to yellower or bluer
 const SCRUB_HUE: f32 = 0.07;
@@ -232,7 +233,7 @@ fn bush(column: &Column, origin: IVec3, place: &Place, grass_tint: &GrassTint, n
     let (y, facing) = column.surface(offset);
     let height = between(SCRUB_HEIGHT, libm::powf(jitter(3), SCRUB_LOW)) * scrub_stature(noise.seed(), x, z) + THICKET_RISE * smoothstep(THICKET.0, THICKET.1, thick) * jitter(4);
     let root = (top + offset).with_y(y - SINK);
-    let tip = grass_tint.ground_at(root) * column.shade * SCRUB_TINT * hue(jitter(12)) * (TIP_LIFT + (jitter(5) - 0.5) * 2.0 * TINT_WANDER);
+    let tip = grass_tint.ground_at(root) * column.shade * SCRUB_TINT * leaf_tint(jitter(13)) * hue(jitter(12)) * (TIP_LIFT + (jitter(5) - 0.5) * 2.0 * TINT_WANDER);
     Some(Bush {
         tuft: Tuft {
             root,

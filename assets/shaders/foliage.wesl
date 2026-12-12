@@ -1,7 +1,7 @@
 // Leaves and ground flora swaying in the wind, shared by ChunkMaterial's main and shadow
 // passes so they keep to their shadows.
 
-import super::curvature::{eye, parting, partings, sway_kept};
+import super::curvature::{eye, parting, parting_feet, partings, sway_kept};
 
 // How far, in blocks, leaves sway: little enough that they never pull far from their twigs.
 const SWAY: f32 = 0.08;
@@ -58,12 +58,16 @@ fn is_spray(vertex_alpha: f32) -> bool {
 // needs feel check: a branch turned this nearly edge-on to the view (its slimness, the cosine it faces it by) thins away over this span, as it would smear into a streak
 const SPRAY_EDGE: vec2<f32> = vec2<f32>(0.06, 0.2);
 
-// Whether a pixel of a thicket's branch is given up as too nearly edge-on, by the pixel's dither `threshold`. From its uvs alone, so the depth pass and the main one agree.
-fn edge_on(vertex_alpha: f32, uv: vec2<f32>, threshold: f32) -> bool {
+// And one this near the eye, in blocks, thins away, as a leaf there would hide half the view.
+const SPRAY_NEAR: vec2<f32> = vec2<f32>(0.35, 0.9);
+
+// Whether a pixel of a thicket's branch at `world` is given up as too nearly edge-on or too close, by the pixel's dither `threshold`. From its uvs, so the depth pass and the main one agree.
+fn given_up(vertex_alpha: f32, world: vec3<f32>, uv: vec2<f32>, threshold: f32) -> bool {
     let across = dpdx(uv);
     let down = dpdy(uv);
     let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
-    return is_spray(vertex_alpha) && smoothstep(SPRAY_EDGE.x, SPRAY_EDGE.y, facing) <= threshold;
+    let kept = smoothstep(SPRAY_EDGE.x, SPRAY_EDGE.y, facing) * smoothstep(SPRAY_NEAR.x, SPRAY_NEAR.y, distance(world, eye()));
+    return is_spray(vertex_alpha) && kept <= threshold;
 }
 
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
@@ -123,10 +127,13 @@ const PART_FLATTEN: f32 = 0.75;
 const WOODY_LEAN: f32 = 0.3;
 const WOODY_FLATTEN: f32 = 0.1;
 
-// needs feel check: a thicket's branch swings this share of its length aside round a body and drops this share, at every height up to this far over the eye, where it gives over this many blocks
-const SPRAY_SWING: f32 = 0.8;
-const SPRAY_DROP: f32 = 0.1;
-const SPRAY_REACH: vec2<f32> = vec2<f32>(0.4, 1.8);
+// needs feel check: a thicket's plants bend aside round a body, stems and leaves together, from this many times as far as the carpet, at most to this share of the carpet's reach clear of it, and dip by this share of the way they go
+const PLANT_REACH: f32 = 2.6;
+const PLANT_CLEAR: f32 = 1.0;
+const PLANT_DIP: f32 = 0.12;
+// They bend over this many blocks up from its feet, and ease back to where they stood over these, as a tall plant gives at body height and its top only follows.
+const PLANT_BEND: f32 = 1.3;
+const PLANT_EASE: vec2<f32> = vec2<f32>(3.0, 8.0);
 
 // How far a pressed clump is lifted toward white at its tip and, less, its root, showing its paler underside, at full press.
 const TRODDEN_PALE: f32 = 0.3;
@@ -179,6 +186,32 @@ fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>, give: vec2
     return vec3<f32>(push.x * give.x, -flattened * give.y, push.y * give.x) * bend * bend * height;
 }
 
+// How far a thicket's plant is bent aside at `world`. It depends on nothing but where that is, so a stem and the branches on it move as one.
+fn plant_parted(world: vec3<f32>) -> vec3<f32> {
+    var push = vec2<f32>(0.0);
+    var weight = 0.0;
+    for (var i = 0u; i < partings(); i++) {
+        let p = parting(i);
+        let away = world.xz - p.xy;
+        let d = length(away);
+        let up = world.y - parting_feet(i);
+        let reach = p.z * PLANT_REACH;
+        if d < reach && up > 0.0 && up < PLANT_EASE.y {
+            let gap = p.z * PLANT_CLEAR * (1.0 - d / reach) * p.w * smoothstep(0.0, PLANT_BEND, up) * (1.0 - smoothstep(PLANT_EASE.x, PLANT_EASE.y, up));
+            // the strongest press leads, so a trail of them pushes no further than one
+            push += away / max(d, 0.05) * smoothstep(0.0, 0.5, d) * gap * gap;
+            weight += gap;
+        }
+    }
+    let aside = push / max(weight, 0.0001);
+    return vec3<f32>(aside.x, -PLANT_DIP * length(aside), aside.y);
+}
+
+// Whether it's a thicket's stem, which its mesh marks in its bark cell's fraction (`trees_mesh::THICKET_STEM_MARK`).
+fn is_stem(vertex_alpha: f32) -> bool {
+    return abs(vertex_alpha - f32(constants::BARK_CELL) - 0.25) < 0.1;
+}
+
 fn is_carpet(uv: vec2<f32>) -> bool {
     return uv.x > 1.5;
 }
@@ -223,11 +256,8 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
             let give = select(vec2<f32>(PART_LEAN, PART_FLATTEN), vec2<f32>(PART_LEAN * WOODY_LEAN, PART_FLATTEN * WOODY_FLATTEN), woody);
             at += parted(world, bend, height, press, give) * (1.0 - shrink);
         }
-    } else if is_spray(vertex_alpha) {
-        let reached = 1.0 - smoothstep(SPRAY_REACH.x, SPRAY_REACH.y, world.y - eye().y);
-        if reached > 0.0 {
-            at += parted(world, bend, flora_height(vertex_alpha), vec3<f32>(0.0), vec2<f32>(SPRAY_SWING, SPRAY_DROP)) * reached;
-        }
+    } else if is_spray(vertex_alpha) || is_stem(vertex_alpha) {
+        at += plant_parted(world);
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
         let height = flora_height(vertex_alpha);
@@ -252,7 +282,7 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
         return at + vec3<f32>(toward.x * push * 1.17, -abs(push) * 0.3, toward.y * push * 1.17);
     }
     if !is_leaf(vertex_alpha) {
-        return world;
+        return at;
     }
     let gust = gust_at(world.xz, time);
     // with a quicker flutter on top

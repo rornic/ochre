@@ -15,10 +15,18 @@ const EDGE: f32 = 0.5;
 const INSIDE: f32 = 0.4;
 const FULL: f32 = 1.4;
 const RADIUS: (f32, f32) = (1.0, 1.6);
-// needs feel check: a thicket's leaves against the grass's tint, younger and lighter than a crown's
-const TINT: Vec3 = Vec3::new(0.9, 1.0, 0.78);
-const TINT_WANDER: f32 = 0.1;
-const HUE_WANDER: f32 = 0.07;
+// needs feel check: the kinds of leaf scrub mixes, against the grass's tint, each with the share of plants up to it: mid green, yellow olive, deep blue green, pale new growth, and a few turning russet
+const TINTS: [(f32, Vec3); 5] = [
+    (0.34, Vec3::new(0.9, 1.0, 0.78)),
+    (0.58, Vec3::new(2.0, 1.1, 0.4)),
+    (0.78, Vec3::new(0.5, 0.72, 1.7)),
+    (0.93, Vec3::new(1.9, 1.55, 0.9)),
+    (1.0, Vec3::new(3.6, 0.85, 0.6)),
+];
+const TINT_WANDER: f32 = 0.14;
+const HUE_WANDER: f32 = 0.1;
+// How far each branch strays from its plant's colour, yellower or bluer.
+const SPRAY_HUE: f32 = 0.12;
 const SALT: u32 = 8000;
 
 /// One plant of a thicket: the middle of its foot's column at the ground's height, how tall, how far its stems lean out, and its tint over the grass's.
@@ -72,6 +80,11 @@ pub fn thickets_near(noise: &dyn TerrainSource, ground: &mut impl TreeGround, mi
     found
 }
 
+/// The colour of leaf a plant of scrub picked by `pick`, 0..1, has against the grass's tint.
+pub(crate) fn leaf_tint(pick: f32) -> Vec3 {
+    TINTS.into_iter().find(|t| pick <= t.0).unwrap_or(TINTS[0]).1
+}
+
 fn thicket_at(noise: &dyn TerrainSource, ground: &mut impl TreeGround, x: i64, z: i64) -> Option<Thicket> {
     let biome = noise.biomes().name(ground.biome(x, z));
     let patch = tall_scrub_in(noise.seed(), x as f64, z as f64, biome);
@@ -88,19 +101,19 @@ fn thicket_at(noise: &dyn TerrainSource, ground: &mut impl TreeGround, x: i64, z
         base: Vec3::new(x as f32 + 0.5, ground.height(x, z) as f32, z as f32 + 0.5),
         height: height.min(TALLEST),
         radius: RADIUS.0 + (RADIUS.1 - RADIUS.0) * hash(x, z, 4),
-        tint: TINT * Vec3::new(1.0 + hue, 1.0, 1.0 - hue) * (1.0 + (hash(x, z, 5) - 0.5) * 2.0 * TINT_WANDER),
+        tint: leaf_tint(hash(x, z, 9)) * Vec3::new(1.0 + hue, 1.0, 1.0 - hue) * (1.0 + (hash(x, z, 5) - 0.5) * 2.0 * TINT_WANDER),
         rank: hash(x, z, 6),
     })
 }
 
-/// One leafy branch of a thicket, drawn as a painted card rooted on its stem: its foot, the way and how far it runs, half its width across, the way it's lit from, how dark it is, and which of the two branches it is painted as.
+/// One leafy branch of a thicket, drawn as a painted card rooted on its stem: its foot, the way and how far it runs, half its width across, the way it's lit from, its shade and colour over its plant's, and which of the two branches it is painted as.
 #[derive(Clone, Copy, Debug)]
 pub struct Spray {
     pub foot: Vec3,
     pub along: Vec3,
     pub across: Vec3,
     pub shading: Vec3,
-    pub shade: f32,
+    pub shade: Vec3,
     pub wide: bool,
 }
 
@@ -176,12 +189,13 @@ impl Thicket {
         let (sin, cos) = libm::sincosf((h(12) - 0.5) * 2.0 * ROLL);
         // flipped on half of them, so two of a kind don't match
         let side = if h(13) < 0.5 { -1.0 } else { 1.0 };
+        let hue = (h(19) - 0.5) * 2.0 * SPRAY_HUE;
         Spray {
             foot,
             along: along * length,
             across: (flat * cos + along.cross(flat) * sin) * (side * HALF_WIDTH * length * (0.85 + 0.3 * h(14))),
             shading: (out + Vec3::Y * (0.2 + 0.8 * up * up + LIGHT_UP)).normalize(),
-            shade: FOOT_SHADE + (1.0 - FOOT_SHADE) * up + (h(18) - 0.5) * 2.0 * SHADE_WANDER,
+            shade: Vec3::new(1.0 + hue, 1.0, 1.0 - hue) * (FOOT_SHADE + (1.0 - FOOT_SHADE) * up + (h(18) - 0.5) * 2.0 * SHADE_WANDER),
             wide: h(15) < 0.5,
         }
     }
@@ -229,7 +243,7 @@ mod tests {
     fn a_plants_branches_grow_from_its_stems_up_its_height_and_all_stay_within_its_reach() {
         for seed in 0..60 {
             let height = [2.0, 6.0, TALLEST][seed % 3];
-            let thicket = Thicket { base: Vec3::new(10.5 + seed as f32 * 2.0, 60.0, -3.5), height, radius: RADIUS.1, tint: TINT, rank: 0.3 };
+            let thicket = Thicket { base: Vec3::new(10.5 + seed as f32 * 2.0, 60.0, -3.5), height, radius: RADIUS.1, tint: Vec3::ONE, rank: 0.3 };
             let (stems, sprays) = (thicket.stems(), thicket.sprays(1.0));
             assert!((STEMS.0..=STEMS.1).contains(&stems.len()), "{}", stems.len());
             assert!(stems.iter().all(|s| s.height < thicket.height && s.radius > 0.0));

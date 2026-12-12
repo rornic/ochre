@@ -238,9 +238,9 @@ fn test_a_chunk_knows_its_neighbours_steppe_columns() {
     let source = ChunkNeighbourhood::new(&chunk, &no_neighbors()).with_water(&regions, origin);
     for (x, z) in [(-1, 0), (-1, 5), (size, 3), (4, -2), (7, size + 1)] {
         let want = terrain.steppe((origin.x + x) as f64 + 0.5, (origin.z + z) as f64 + 0.5);
-        assert_eq!(want, source.steppe(x, z), "column {x},{z} past the chunk at {origin}");
+        assert_eq!(want, source.ground(x, z) == Some(Tile::SteppeTop), "column {x},{z} past the chunk at {origin}");
     }
-    assert!(source.steppe(-1, 0));
+    assert!(source.ground(-1, 0) == Some(Tile::SteppeTop));
 }
 
 #[test]

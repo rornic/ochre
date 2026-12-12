@@ -967,8 +967,8 @@ fn render(regions: &Arc<RegionStore>, x: i64, z: i64, half: i64, azimuth: f32, o
                 let area = (corners[2] - corners[0]).cross(corners[1] - corners[0]).length() / 2.0;
                 folds.push(((corners[0] + corners[1] + corners[2]) / 3.0 * scale + origin, area * scale * scale, face.dot(stored.normalize_or_zero()), cell));
             }
-            // leaves and the plants after the steppe's top in the atlas
-            if !water && (cell == 6 || cell >= 30) {
+            // leaves and the plants after the ground in the atlas
+            if !water && (cell == 6 || cell >= 31) {
                 continue;
             }
             tri_cell.push(cell);
@@ -1390,7 +1390,7 @@ fn render(regions: &Arc<RegionStore>, x: i64, z: i64, half: i64, azimuth: f32, o
         }).count();
         println!("  of those {on_plane} lie in a chunk plane");
         // a triangle whose winding faces against its vertices' normals is folded over and culled in the game
-        let leaf_or_plant = |cell: usize| cell == 6 || cell >= 30;
+        let leaf_or_plant = |cell: usize| cell == 6 || cell >= 31;
         let mut near_trunk = |c: Vec3| near_tree(((c.x * 16.0) as i64, (c.y * 16.0) as i64, (c.z * 16.0) as i64), ((c.x * 16.0) as i64, (c.y * 16.0) as i64, (c.z * 16.0) as i64));
         let ground: Vec<&(Vec3, f32, f32, usize)> = folds.iter().filter(|f| !leaf_or_plant(f.3) && f.1 > 1e-6).collect();
         let mut flipped: Vec<&(Vec3, f32, f32, usize)> = ground.iter().copied().filter(|f| f.2 < -0.05).collect();

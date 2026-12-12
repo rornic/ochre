@@ -54,7 +54,7 @@ pub struct CarpetClearings(pub Vec<(Vec3, f32)>);
 
 // The patches bodies have pressed: where, how wide, and when last pressed.
 #[derive(Resource, Default)]
-pub(crate) struct Presses(Vec<(Vec2, f32, f32)>);
+pub(crate) struct Presses(Vec<(Vec3, f32, f32)>);
 
 // One mesh a chunk built from its carpet's ground: the carpet itself near the camera, or scrub's middle cards further out.
 #[derive(Default)]
@@ -143,25 +143,25 @@ pub(crate) fn part_carpet(
     last.extend(live.iter().map(|b| b.0));
     let Some(mut curvature) = curvature else { return };
     // each body presses at exactly where it is drawn, so the lean follows it between the trail's patches
-    let held = live.iter().map(|&(at, radius)| (Vec2::new(at.x, at.z), radius, 1.0));
+    let held = live.iter().map(|&(at, radius)| (at, radius, 1.0));
     let trail = presses.0.iter().map(|&(at, radius, when)| {
         let strength = 1.0 - ((now - when) / SPRING).clamp(0.0, 1.0);
         (at, radius, strength * strength * (3.0 - 2.0 * strength))
     });
     let mut used = 0;
     for (i, (at, radius, strength)) in held.chain(trail).take(PARTINGS).enumerate() {
-        curvature.parting[i * 4..i * 4 + 4].copy_from_slice(&[at.x, at.y, radius * PART_REACH, strength]);
+        curvature.parting[i * 4..i * 4 + 4].copy_from_slice(&[at.x, at.z, radius * PART_REACH, strength]);
+        curvature.parting_feet[i] = at.y;
         used = i + 1;
     }
     curvature.sway[1] = used as f32;
 }
 
 // Each body presses where it stands, refreshing a patch it hasn't left; patches sprung back go, the oldest first when full.
-fn press(presses: &mut Vec<(Vec2, f32, f32)>, bodies: &[(Vec3, f32)], now: f32) {
+fn press(presses: &mut Vec<(Vec3, f32, f32)>, bodies: &[(Vec3, f32)], now: f32) {
     presses.retain(|p| now - p.2 < SPRING);
     for &(at, radius) in bodies {
-        let at = Vec2::new(at.x, at.z);
-        match presses.iter_mut().find(|p| p.0.distance(at) < radius * PRESS_STEP && p.1 == radius) {
+        match presses.iter_mut().find(|p| p.0.with_y(at.y).distance(at) < radius * PRESS_STEP && p.1 == radius) {
             Some(p) => p.2 = now,
             None => presses.push((at, radius, now)),
         }

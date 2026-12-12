@@ -112,10 +112,10 @@ fn soft_snap(x: f32) -> f32 {
     x.floor() + s * s * (3.0 - 2.0 * s)
 }
 
-// A block's tile, its grass the steppe's on the steppe.
+// A block's tile, its grass the ground of its column where that has its own, see `BlockSource::ground`.
 fn tile_of(source: &impl BlockSource, block: BlockType, face: Face, coord: IVec3) -> Tile {
     match block.tile(face) {
-        Tile::GrassTop | Tile::GrassSide if source.steppe(coord.x, coord.z) => Tile::SteppeTop,
+        grass @ (Tile::GrassTop | Tile::GrassSide) => source.ground(coord.x, coord.z).unwrap_or(grass),
         tile => tile,
     }
 }
@@ -129,7 +129,8 @@ fn colour(source: &impl BlockSource, grass_tint: &GrassTint, block: BlockType, t
     } else {
         grass_tint.at(position)
     };
-    let shade = if block == BlockType::Grass { source.forest_shade(position) } else { 1.0 };
+    // a blend's untinted side takes no shade, so the forest floor is painted as dark as it lies
+    let shade = if block == BlockType::Grass && tile.tinted() { source.forest_shade(position) } else { 1.0 };
     (tint * shade).extend(tile.atlas_cell()).to_array()
 }
 
@@ -769,15 +770,18 @@ fn sculpt<const MARGIN: i32>(
             past_bottom = buffers.indices.len();
         }
         drawn.push(t.map(|m| drawn_from[m as usize]));
-        let [m0, m1, m2] = t.map(|m| materials[m as usize]);
-        let main = if m1 == m2 { m1 } else { m0 };
-        let other = [m0, m1, m2].into_iter().find(|&m| m != main).unwrap_or(main);
-        let (main_tile, other_tile) = (tile_for(main, t[0] as usize), tile_for(other, t[0] as usize));
-        // grass's painting is grey and takes its colour from the tint, so where it blends every vertex carries grass's
-        let tinted = [(main, main_tile), (other, other_tile)]
-            .into_iter()
-            .find(|(_, tile)| main != other && tile.tinted())
-            .map(|(m, _)| m);
+        // by tile as well as block, as grass ground draws the steppe's or the forest floor's painting in places
+        let skin = |m: u32| (materials[m as usize], tile_for(materials[m as usize], m as usize));
+        let skins = t.map(skin);
+        let main = if skins[1] == skins[2] { skins[1] } else { skins[0] };
+        let other = skins.into_iter().find(|&s| s != main).unwrap_or(main);
+        let ((main, main_tile), (other, other_tile)) = (main, other);
+        // grass's painting is grey and takes its colour from the tint, so where only it does every vertex carries grass's
+        let tinted = match (main_tile.tinted(), other_tile.tinted()) {
+            (true, false) => Some((main, main_tile)),
+            (false, true) => Some((other, other_tile)),
+            _ => None,
+        };
         for &m in t {
             let v = m as usize;
             let pair = (main_tile as u8, other_tile as u8);
@@ -808,10 +812,10 @@ fn sculpt<const MARGIN: i32>(
                 let toward_other = match (soft(main), soft(other)) {
                     (true, false) => rockiness[v],
                     (false, true) => 1.0 - rockiness[v],
-                    _ => (materials[v] == other && other != main) as u8 as f32,
+                    _ => (skin(m) == (other, other_tile) && (other, other_tile) != (main, main_tile)) as u8 as f32,
                 };
                 let tinted_side = match tinted {
-                    Some(m) if m == other => 2.0,
+                    Some((_, tile)) if tile == other_tile => 2.0,
                     Some(_) => 4.0,
                     None => 0.0,
                 };
@@ -821,8 +825,8 @@ fn sculpt<const MARGIN: i32>(
                     uv: [TRIPLANAR - other_tile.atlas_cell(), toward_other + tinted_side],
                 });
                 // tinted as its own material, or the blend's tinted one, drawn in the triangle's
-                let tint_by = tinted.unwrap_or(materials[v]);
-                let [r, g, b, _] = colour(source, grass_tint, tint_by, tile_for(tint_by, v), position);
+                let (tint_by, tile) = tinted.unwrap_or(skin(m));
+                let [r, g, b, _] = colour(source, grass_tint, tint_by, tile, position);
                 // the tint alone, as only one side of a blend takes it, and the occlusion in the cell's spare fraction
                 buffers.colors.push([r, g, b, main_tile.atlas_cell() + (ao - AO_MID) / AO_SPREAD]);
                 buffers.lights.push(lights[v]);

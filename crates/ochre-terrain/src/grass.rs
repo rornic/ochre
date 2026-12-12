@@ -190,6 +190,21 @@ pub fn litter_in(seed: u32, x: f64, z: f64, country: Country) -> f32 {
     under_tall.max(LITTER_UNDER_SCRUB * scrub_in(seed, x, z, country))
 }
 
+// needs feel check: how far gone to litter ground is before mud and dead leaves take it, and how far that strays over a few blocks, so it ends in tongues and islands
+const FLOOR_FROM: f32 = 0.5;
+const FLOOR_RAGGED: f32 = 0.5;
+const FLOOR_PATCH: f64 = 5.0;
+const FLOOR_SALT: u32 = 0x6CA2_9E79;
+
+/// Whether the ground at (x, z) in `biome` is a forest's floor of mud and dead leaves, with no grass painted on it: under every thicket, and in patches under low scrub.
+pub fn forest_floor(seed: u32, x: f64, z: f64, biome: Option<&str>) -> bool {
+    if !matches!(biome, Some("forest" | "jungle")) {
+        return false;
+    }
+    let litter = litter_in(seed, x, z, Country::Forest);
+    litter > 0.0 && litter + FLOOR_RAGGED * fbm(seed ^ FLOOR_SALT, x, z, FLOOR_PATCH, 2) as f32 > FLOOR_FROM
+}
+
 const STATURE_PATCH: f64 = 45.0;
 const STATURE_SALT: u32 = 0x6CA2_9E78;
 
@@ -300,6 +315,8 @@ mod tests {
             let (x, z) = (i as f64 * 1.3, i as f64 * 0.7);
             assert!(litter_in(7, x, z, Country::Forest) >= tall_scrub_in(7, x, z, Some("forest")));
             assert_eq!(0.0, litter_in(7, x, z, Country::Meadow));
+            assert!(tall_scrub_in(7, x, z, Some("forest")) < 0.9 || forest_floor(7, x, z, Some("forest")), "grass under a thicket's heart at {x} {z}");
+            assert!(!forest_floor(7, x, z, Some("grassland")));
         }
     }
 

@@ -239,6 +239,8 @@ pub enum Tile {
     CompactedGranite,
     CompactedShale,
     SteppeTop,
+    // mud and dead leaves under a forest's thickets, which grass ground draws there as it does the steppe's
+    ForestFloor,
     TallGrass,
     Fern,
     Poppy,
@@ -256,10 +258,10 @@ pub enum Tile {
     Game0, Game1, Game2, Game3, Game4, Game5, Game6, Game7, Game8, Game9, Game10, Game11, Game12, Game13, Game14, Game15,
 }
 
-pub const TILE_COUNT: usize = 42;
+pub const TILE_COUNT: usize = 43;
 
 // The painted materials in layer order, each `assets/textures/materials/<name>.png`; placeholder stone draws shale's.
-pub const MATERIAL_FILES: [&str; 36] = [
+pub const MATERIAL_FILES: [&str; 37] = [
     "dirt",
     "grass_top",
     "sand",
@@ -298,6 +300,8 @@ pub const MATERIAL_FILES: [&str; 36] = [
     "spray_wide",
     // ground again, last so no layer above moves: the steppe's, drawn by `steppe_ground.py`
     "steppe_top",
+    // and the forest's under its thickets, drawn by `forest_floor.py`
+    "forest_floor",
 ];
 pub const MATERIAL_LAYERS: usize = MATERIAL_FILES.len();
 
@@ -330,6 +334,7 @@ impl Tile {
             Tile::CompactedGranite => Some(20),
             Tile::CompactedShale | Tile::CompactedStone => Some(21),
             Tile::SteppeTop => Some(35),
+            Tile::ForestFloor => Some(36),
             // a game's plant draws its layer as a sprite, see `foliage_layer`
             game if game.game_flora() => None,
             game if game as u8 >= Tile::Game0 as u8 => Some(MATERIAL_LAYERS as u8 + game as u8 - Tile::Game0 as u8),
@@ -592,6 +597,7 @@ mod tests {
             Tile::CompactedGranite,
             Tile::CompactedShale,
             Tile::SteppeTop,
+            Tile::ForestFloor,
         ] {
             let layer = tile.material_layer().unwrap() as usize;
             assert_eq!(file_name(tile), MATERIAL_FILES[layer]);
@@ -644,12 +650,12 @@ mod tests {
         }
         assert_eq!(None, Tile::Water.foliage_layer());
         assert_eq!(None, Tile::Stone.foliage_layer());
-        // every layer is a world-space material or a foliage layer, so none is orphaned: steppe ground follows foliage
+        // every layer is a world-space material or a foliage layer, so none is orphaned: steppe and forest ground follow foliage
         assert_eq!(
             MATERIAL_LAYERS,
-            Tile::FIRST_FLORA_LAYER as usize + (Tile::SprayWide as usize - Tile::FIRST_FLORA as usize) + 1 + 1
+            Tile::FIRST_FLORA_LAYER as usize + (Tile::SprayWide as usize - Tile::FIRST_FLORA as usize) + 1 + 2
         );
-        assert_eq!(Some(MATERIAL_LAYERS as u8 - 1), Tile::SteppeTop.material_layer());
+        assert_eq!(Some(MATERIAL_LAYERS as u8 - 1), Tile::ForestFloor.material_layer());
     }
 
     #[test]
