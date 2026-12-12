@@ -81,6 +81,21 @@ fn ring(centre: Vec3, axis: Vec3, radius: f32) -> [Vec3; SIDES] {
     })
 }
 
+// A ring of corners at each of a limb's `points`, mitred where it bends, so the segments either side meet on one ring and no gap opens.
+fn limb_rings(points: &[Vec3], radius: impl Fn(usize) -> f32) -> Vec<[Vec3; SIDES]> {
+    let ways: Vec<Vec3> = points.windows(2).map(|p| (p[1] - p[0]).normalize()).collect();
+    let mut round = ring(Vec3::ZERO, ways[0], 1.0);
+    (0..points.len())
+        .map(|k| {
+            let into = ways[k.saturating_sub(1)];
+            let plane = (into + ways[k.min(ways.len() - 1)]).normalize();
+            // slid along the segment that ends here, so its sides stay straight
+            round = round.map(|corner| corner - into * (corner.dot(plane) / into.dot(plane)));
+            round.map(|corner| points[k] + corner * radius(k))
+        })
+        .collect()
+}
+
 // `corners` round `centre`, each pushed in or out by its own share of `ROUGH`, the same for every chunk that draws them from `key`.
 fn roughened(corners: [Vec3; SIDES], centre: Vec3, key: IVec3) -> [Vec3; SIDES] {
     std::array::from_fn(|k| centre + (corners[k] - centre) * (1.0 + ROUGH * (2.0 * hash01(key, 211 + k as u32) - 1.0)))
@@ -550,12 +565,13 @@ pub(super) fn mesh_trees<S: BlockSource>(
             for points in look.boughs_from(coord) {
                 let last = points.len() - 2;
                 let radius = |k: usize| thin * (1.0 - 0.5 * k as f32 / (last + 1) as f32);
+                let rings = limb_rings(&points, radius);
                 for (k, ends) in points.windows(2).enumerate() {
                     let axis = (ends[1] - ends[0]).normalize();
                     drawing.segment(
                         &Segment {
-                            from: ring(start + ends[0], axis, radius(k)),
-                            to: ring(start + ends[1], axis, radius(k + 1)),
+                            from: rings[k].map(|corner| start + corner),
+                            to: rings[k + 1].map(|corner| start + corner),
                             axis,
                             radius: radius(k),
                             phase: 0.0,
@@ -682,6 +698,21 @@ mod tests {
         let low = buffers.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
         assert_eq!(low, -STEM_ROOT);
         assert!(buffers.vertices.iter().filter(|v| v.position[1] <= 0.0).all(|v| (v.position[0] - 0.1).abs() < 0.2), "its root stands straight under its foot");
+    }
+
+    #[test]
+    fn a_bent_limbs_segments_meet_on_one_ring_as_thick_as_its_straight_parts() {
+        let points = [Vec3::ZERO, Vec3::new(1.0, 2.0, 0.3), Vec3::new(3.0, 2.5, -1.0)];
+        let rings = limb_rings(&points, |_| 0.2);
+        assert_eq!(rings.len(), points.len());
+        for (k, ends) in points.windows(2).enumerate() {
+            let way = (ends[1] - ends[0]).normalize();
+            for (from, to) in rings[k].iter().zip(rings[k + 1]) {
+                // each side runs along its segment, the limb's radius off its middle line
+                assert!((to - from).normalize().dot(way) > 0.9999, "a side twists along segment {k}");
+                assert!(((from - ends[0]).reject_from(way).length() - 0.2).abs() < 1e-4);
+            }
+        }
     }
 
     #[test]
