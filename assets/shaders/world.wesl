@@ -9,7 +9,7 @@ import super::block_texture::{
     material_sample, material_triplanar, material_uv, triplanar_footprint,
 };
 import super::hash::value_noise;
-import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint};
+import super::foliage::{card_uv, given_up, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
 import super::terrain_detail::surface_detail;
@@ -42,6 +42,9 @@ const FLATTEN_MAX: f32 = 0.85;
 // Tiles up a pixel at which a face's texture is its mean colour: under a pixel across, the lookup
 // is the coarsest mip, which `block_mean` holds.
 const MEAN_BLOCK_RATE: f32 = 1.0;
+
+// needs feel check: how ragged a wide blend of two loose grounds is
+const WIDE_FRAY: f32 = 3.0;
 
 // Steep grass blends to dirt from `GRASS_TO` (1 is flat) to `DIRT_FROM`, half and half at 0.7 where standing stops
 // (`GROUND_FACING` in character.rs), so ground mostly grass can be walked up.
@@ -112,7 +115,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let swaying = swayed(out.world_position.xyz, vertex.color.a, vertex.uv, coarse, view_bindings::globals.time, press);
     // bent where it's drawn, so shadows and fog are looked up where it's seen
     out.world_position = vec4<f32>(curved(swaying), 1.0);
-    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(vertex.uv.y, 0.0, 1.0)), vertex.color.a);
+    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(card_uv(vertex.uv).y, 0.0, 1.0)), vertex.color.a);
     out.position = position_world_to_clip(out.world_position.xyz);
     // a mesh fading out sits a little farther than it is, so what replaces it wins where they coincide
     out.position.z *= 1.0 - material_fade.z;
@@ -155,12 +158,18 @@ fn fragment(
 }
     // a sculpted blend: tinted side (1 second, 2 first, 0 both), weight to the second, frayed cut; facets only on rock
     // a weight of 0 sits on a band's edge that mesh packing can land either side of, so read the side from a quarter in
-    let sculpt_side = floor((in.uv.y + 0.25) / 2.0);
-    let sculpt_weight = clamp(in.uv.y - sculpt_side * 2.0, 0.0, 1.0);
+    let sculpt_mark = floor((in.uv.y + 0.25) / 2.0);
+    let sculpt_weight = clamp(in.uv.y - sculpt_mark * 2.0, 0.0, 1.0);
+    // 3 more marks a blend between loose grounds, which runs over several blocks, see `nets::SPREAD`
+    let sculpt_wide = sculpt_mark >= 3.0;
+    let sculpt_side = sculpt_mark - select(0.0, 3.0, sculpt_wide);
     let unbent = uncurved(world_position);
     let fray = value_noise(unbent.xz * 0.45 + vec2<f32>(unbent.y * 0.3)) + 0.5 * value_noise(unbent.xz * 1.6 + vec2<f32>(7.0, unbent.y));
     // a band between `nets::OWN_SIDE` and its mirror, frayed no further, so each vertex shows its own material alone
-    let toward = smoothstep(0.38, 0.62, sculpt_weight + (fray / 1.5 - 0.5) * 0.16);
+    let narrow = smoothstep(0.38, 0.62, sculpt_weight + (fray / 1.5 - 0.5) * 0.16);
+    // a wide one breaks up most at its middle and not at all at its ends, so it meets unblended ground without a line
+    let wide = smoothstep(0.0, 1.0, sculpt_weight + (fray / 1.5 - 0.5) * WIDE_FRAY * sculpt_weight * (1.0 - sculpt_weight));
+    let toward = select(narrow, wide, sculpt_wide);
     facet *= select(select(1.0, toward, sculpt_side == 2.0), 1.0 - toward, sculpt_side == 1.0);
     var normal = normalize(in.world_normal);
     if sculpted && facet > 0.001 {
@@ -380,6 +389,9 @@ fn fragment(
 @if(!OPAQUE_SOLID && !DEPTH_EQUAL) {
     // after the texture samples above, which need uniform control flow
     if threshold < material_fade.x || threshold >= material_fade.y {
+        discard;
+    }
+    if given_up(in.color.a, world_position, in.uv, threshold) {
         discard;
     }
     // the holes in leaves: this shader replaces Bevy's, so must cut out alpha-masked texels itself

@@ -12,6 +12,7 @@ use super::source::{BlockSource, TreeFaces};
 use super::trees_mesh::mesh_trees;
 use crate::generate::light::SkyLight;
 use crate::generate::region_store::RegionStore;
+use crate::growth::NoGrowth;
 use crate::generate::trees::{Tree, TreeLook, TreeTints};
 
 /// The vertex tint the mesher gives a plant of `block` standing at (x, z): the climate's, and 1 where the plant keeps its own colour.
@@ -19,7 +20,7 @@ pub fn plant_tint(terrain: &dyn TerrainSource, block: BlockType, x: f64, z: f64)
     if !block.tile(Face::Side).tinted() && !block.tile(Face::Side).stem_tinted() {
         return Vec3::ONE;
     }
-    GrassTint::new(terrain, Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5), 1.0).cold_at(Vec3::ZERO)
+    GrassTint::over(terrain, &NoGrowth, Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5), 1.0).cold_at(Vec3::ZERO)
 }
 
 /// One plant of `block`, rooted at the origin and `height` tall, drawn across `half_width` either side with `ChunkMaterial`.
@@ -58,7 +59,7 @@ pub fn tree_mesh(regions: &RegionStore, tree: &Tree, keep: impl Fn(I64Vec3, Bloc
     let mut light = SkyLight::new(min, size, MAX_LIGHT, opacity);
     let logs: Vec<IVec3> = lone.blocks.iter().filter(|(_, b)| **b == BlockType::Log).map(|(c, _)| *c).collect();
     light.open(&logs);
-    let tint = GrassTint::new(regions.terrain(), tree.base.as_vec3(), 1.0);
+    let tint = GrassTint::new(regions, tree.base.as_vec3(), 1.0);
     let mut buffers = MeshBuffers::default();
     // standing on nothing, its foot reaches no lower than its block
     mesh_trees(&TreeFaces::new(&lone, true), &mut buffers, &tint, &Box::new(light), 0.0);

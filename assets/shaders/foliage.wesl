@@ -1,7 +1,7 @@
 // Leaves and ground flora swaying in the wind, shared by ChunkMaterial's main and shadow
 // passes so they keep to their shadows.
 
-import super::curvature::{eye, parting, partings, sway_kept};
+import super::curvature::{eye, parting, parting_feet, partings, sway_kept};
 
 // How far, in blocks, leaves sway: little enough that they never pull far from their twigs.
 const SWAY: f32 = 0.08;
@@ -50,6 +50,27 @@ fn is_flora(vertex_alpha: f32) -> bool {
     return (vertex_alpha > f32(constants::FIRST_FLORA_CELL) - 0.5 && vertex_alpha < f32(constants::FIRST_GAME_CELL) - 0.5) || is_game_flora(vertex_alpha);
 }
 
+// Whether it's a game's branch held up on a plant's stem, by its slot's bit in `BRANCH_GAME_SLOTS`: flora that keeps its size with distance and casts a shadow.
+fn is_branch(vertex_alpha: f32) -> bool {
+    let slot = i32(floor(vertex_alpha + 0.5)) - i32(constants::FIRST_GAME_CELL);
+    return slot >= 0 && slot < 32 && ((u32(constants::BRANCH_GAME_SLOTS) >> u32(slot)) & 1u) == 1u;
+}
+
+// needs feel check: a branch turned this nearly edge-on to the view (its slimness, the cosine it faces it by) thins away over this span, as it would smear into a streak
+const BRANCH_EDGE: vec2<f32> = vec2<f32>(0.06, 0.2);
+
+// And one this near the eye, in blocks, thins away, as a leaf there would hide half the view.
+const BRANCH_NEAR: vec2<f32> = vec2<f32>(0.35, 0.9);
+
+// Whether a pixel of a branch at `world` is given up as too nearly edge-on or too close, by the pixel's dither `threshold`. From its uvs, so the depth pass and the main one agree.
+fn given_up(vertex_alpha: f32, world: vec3<f32>, uv: vec2<f32>, threshold: f32) -> bool {
+    let across = dpdx(uv);
+    let down = dpdy(uv);
+    let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
+    let kept = smoothstep(BRANCH_EDGE.x, BRANCH_EDGE.y, facing) * smoothstep(BRANCH_NEAR.x, BRANCH_NEAR.y, distance(world, eye()));
+    return is_branch(vertex_alpha) && kept <= threshold;
+}
+
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
 fn is_game_flora(vertex_alpha: f32) -> bool {
     let slot = i32(floor(vertex_alpha + 0.5)) - i32(constants::FIRST_GAME_CELL);
@@ -60,12 +81,15 @@ fn is_game_flora(vertex_alpha: f32) -> bool {
 // Other flora take the vertex tint whole.
 fn stem_tint(vertex_alpha: f32, texel: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
     let slot = i32(floor(vertex_alpha + 0.5)) - i32(constants::FIRST_FLORA_CELL);
-    if slot < 0 || slot >= 32 || ((u32(constants::STEM_TINTED_FLORA) >> u32(slot)) & 1u) == 0u {
+    let stemmed = slot >= 0 && slot < 32 && ((u32(constants::STEM_TINTED_FLORA) >> u32(slot)) & 1u) == 1u;
+    if !stemmed && !is_branch(vertex_alpha) {
         return tint;
     }
     let hi = max(texel.r, max(texel.g, texel.b));
     let lo = min(texel.r, min(texel.g, texel.b));
-    return mix(tint, vec3<f32>(1.0), smoothstep(0.1, 0.3, (hi - lo) / max(hi, 0.001)));
+    // a wood texel with a little leaf filtered into it takes the tint, or every stem ends in a pale rim
+    let coloured = select(vec2<f32>(0.1, 0.3), vec2<f32>(0.28, 0.45), vertex_alpha > f32(constants::FIRST_BIG_FLORA_CELL) - 0.5);
+    return mix(tint, vec3<f32>(1.0), smoothstep(coloured.x, coloured.y, (hi - lo) / max(hi, 0.001)));
 }
 
 // A plant's height in blocks, which `push_tuft` codes in its vertex alpha's fraction about the atlas cell.
@@ -101,6 +125,20 @@ const CARPET_FADE_BAND: f32 = 4.0;
 // How far a pressed clump's tip leans away and drops, as shares of its height.
 const PART_LEAN: f32 = 1.2;
 const PART_FLATTEN: f32 = 0.75;
+// needs feel check: a woody bush leans this share of a stem's way round a body and lies down this share of it, as its stems hold it up
+const WOODY_LEAN: f32 = 0.3;
+const WOODY_FLATTEN: f32 = 0.1;
+
+// A stem this near the eye across the ground, in blocks, slims to nothing and is whole again.
+const STEM_NEAR: vec2<f32> = vec2<f32>(0.3, 1.3);
+
+// needs feel check: plants on stems bend aside round a body, stems and leaves together, from this many times as far as the carpet, at most to this share of the carpet's reach clear of it, and dip by this share of the way they go
+const PLANT_REACH: f32 = 2.6;
+const PLANT_CLEAR: f32 = 1.15;
+const PLANT_DIP: f32 = 0.12;
+// They bend over this many blocks up from its feet, and ease back to where they stood over these, as a tall plant gives at body height and its top only follows.
+const PLANT_BEND: f32 = 2.4;
+const PLANT_EASE: vec2<f32> = vec2<f32>(3.0, 8.0);
 
 // How far a pressed clump is lifted toward white at its tip and, less, its root, showing its paler underside, at full press.
 const TRODDEN_PALE: f32 = 0.3;
@@ -116,7 +154,7 @@ const TRODDEN_FADE: vec2<f32> = vec2<f32>(48.0, 60.0);
 
 // How far, 0..1, and which way (x, z) the carpet at `world` is trodden: zero for anything but a carpet clump.
 fn trodden(world: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-    if !is_carpet(uv) {
+    if !is_carpet(uv) || fades_in(uv) {
         return vec3<f32>(0.0);
     }
     let texel = textureSampleLevel(trodden_field, trodden_sampler, world.xz / TRODDEN_BLOCKS, 0.0);
@@ -132,8 +170,8 @@ fn trodden_tint(tint: vec3<f32>, press: f32, bend: f32) -> vec3<f32> {
 }
 
 // How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader,
-// and by `trodden`'s `press`.
-fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>) -> vec3<f32> {
+// and by `trodden`'s `press`: aside by `give.x` of its `height` and down by `give.y`.
+fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>, give: vec2<f32>) -> vec3<f32> {
     var push = vec2<f32>(0.0);
     var flattened = press.x;
     push += press.yz * press.x;
@@ -149,17 +187,50 @@ fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>) -> vec3<f3
         }
     }
     push /= max(length(push), 1.0);
-    return vec3<f32>(push.x * PART_LEAN, -flattened * PART_FLATTEN, push.y * PART_LEAN) * bend * height;
+    // by the square of how far up, so a clump of several segments curves away rather than tipping over straight
+    return vec3<f32>(push.x * give.x, -flattened * give.y, push.y * give.x) * bend * bend * height;
+}
+
+// How far a plant on stems is bent aside at `world`. It depends on nothing but where that is, so a stem and the branches on it move as one.
+fn plant_parted(world: vec3<f32>) -> vec3<f32> {
+    var push = vec2<f32>(0.0);
+    var weight = 0.0;
+    for (var i = 0u; i < partings(); i++) {
+        let p = parting(i);
+        let away = world.xz - p.xy;
+        let d = length(away);
+        let up = world.y - parting_feet(i);
+        let reach = p.z * PLANT_REACH;
+        if d < reach && up > 0.0 && up < PLANT_EASE.y {
+            let gap = p.z * PLANT_CLEAR * (1.0 - d / reach) * p.w * smoothstep(0.0, PLANT_BEND, up) * (1.0 - smoothstep(PLANT_EASE.x, PLANT_EASE.y, up));
+            // the strongest press leads, so a trail of them pushes no further than one
+            push += away / max(d, 0.05) * smoothstep(0.0, 0.5, d) * gap * gap;
+            weight += gap;
+        }
+    }
+    let aside = push / max(weight, 0.0001);
+    return vec3<f32>(aside.x, -PLANT_DIP * length(aside), aside.y);
+}
+
+// Whether it's such a plant's stem, which its mesh marks in its bark cell's fraction (`trees_mesh::STEM_MARK`).
+fn is_stem(vertex_alpha: f32) -> bool {
+    return abs(vertex_alpha - f32(constants::BARK_CELL) - 0.25) < 0.1;
 }
 
 fn is_carpet(uv: vec2<f32>) -> bool {
     return uv.x > 1.5;
 }
 
-// A card's own uv, 0..1, with a carpet clump's fade taken off.
+// A carpet card that grows in from the distance its uvs' v carries, as `CARPET_FADE_STEP`s from 2 up, rather than standing from the camera out:
+// a stand-in for a nearer clump that shrinks away there. It parts round nothing.
+fn fades_in(uv: vec2<f32>) -> bool {
+    return uv.y > 1.5;
+}
+
+// A card's own uv, 0..1, with a carpet clump's fades taken off.
 fn card_uv(uv: vec2<f32>) -> vec2<f32> {
     if is_carpet(uv) {
-        return vec2<f32>(uv.x - 2.0 * floor(uv.x * 0.5), uv.y);
+        return uv - 2.0 * floor(uv * 0.5) * vec2<f32>(1.0, select(0.0, 1.0, fades_in(uv)));
     }
     return uv;
 }
@@ -171,15 +242,33 @@ fn card_uv(uv: vec2<f32>) -> vec2<f32> {
 // A carpet clump is also pressed by `press`, what `trodden` found at `world`.
 fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time: f32, press: vec3<f32>) -> vec3<f32> {
     // bending most at the tip, as a stem does
-    let bend = 1.0 - clamp(uv.y, 0.0, 1.0);
+    let bend = 1.0 - clamp(card_uv(uv).y, 0.0, 1.0);
     var shrink = 0.0;
     var at = world;
     if is_carpet(uv) {
         let fade = (floor(uv.x * 0.5) - 1.0) * CARPET_FADE_STEP;
         let height = flora_height(vertex_alpha);
-        shrink = smoothstep(fade - CARPET_FADE_BAND, fade, distance(world, eye()));
+        let far = distance(world, eye());
+        shrink = smoothstep(fade - CARPET_FADE_BAND, fade, far);
+        if fades_in(uv) {
+            let rise = (floor(uv.y * 0.5) - 1.0) * CARPET_FADE_STEP;
+            shrink = max(shrink, 1.0 - smoothstep(rise - CARPET_FADE_BAND, rise, far));
+        }
         at.y -= shrink * bend * height;
-        at += parted(world, bend, height, press) * (1.0 - shrink);
+        if !fades_in(uv) {
+            // a shrub's cell is the first big flora's
+            let woody = i32(floor(vertex_alpha + 0.5)) == i32(constants::FIRST_BIG_FLORA_CELL);
+            let give = select(vec2<f32>(PART_LEAN, PART_FLATTEN), vec2<f32>(PART_LEAN * WOODY_LEAN, PART_FLATTEN * WOODY_FLATTEN), woody);
+            at += parted(world, bend, height, press, give) * (1.0 - shrink);
+        }
+    } else if is_branch(vertex_alpha) {
+        at += plant_parted(world);
+    } else if is_stem(vertex_alpha) {
+        // by its middle, or its two sides go different ways and it spreads into a slab
+        let to_middle = vec3<f32>(uv.x, 0.0, uv.y);
+        let aside = plant_parted(world + to_middle);
+        // slimmer the nearer the eye, as one there would fill the view: solid meshes discard nothing, so it can't thin by pixels
+        at += aside + to_middle * (1.0 - smoothstep(STEM_NEAR.x, STEM_NEAR.y, distance((world + to_middle + aside).xz, eye().xz)));
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
         let height = flora_height(vertex_alpha);
@@ -204,7 +293,7 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
         return at + vec3<f32>(toward.x * push * 1.17, -abs(push) * 0.3, toward.y * push * 1.17);
     }
     if !is_leaf(vertex_alpha) {
-        return world;
+        return at;
     }
     let gust = gust_at(world.xz, time);
     // with a quicker flutter on top

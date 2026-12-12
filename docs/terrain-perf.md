@@ -1177,3 +1177,16 @@ Steppe tussocks, cold sedge and savanna drifts to 1.8 blocks left `bench` unchan
 ## The trodden field (2026-12-09)
 
 The carpet's vertex shader reads `TroddenField` (256 by 256 Rgba8, linear, repeating) once per carpet vertex with `textureSampleLevel`, one fetch each in the main, prepass and shadow vertex stages; other meshes skip it. `bench` is unchanged (118,557 chunk vertices, no mesh code touched). The sandbox in the meadow at 13312, -9731, 1.7 blocks up, Xvfb on the RTX 2060 under a load of 28 to 32 from other work, medians of 20 samples: with the fetch, main pass 3.16 ms, shadow cascades 4.07, early prepass 1.22 and atmosphere_luts (unrelated, a noise gauge) 0.74; with the fetch compiled out, 2.49, 3.55, 1.06 and 0.59. Every pass moved together, including the unrelated one, so the run only shows the fetch costs less than the noise between runs (about 25%). It needs a quiet machine to put a number on it. The texture is copied up whole (256 KB) in frames when it changed.
+
+## Wide ground blending and the `Growth` hook (2026-12-12)
+
+Two loose grounds (grass, sand, dirt, the steppe's) now run into each other over about 3.5 blocks either side, by how much of each lies round a vertex (`nets.rs`, `SPREAD`). `bench` with no `Growth` set, best of 3, main against this, several runs each in turn:
+
+| | before | after |
+|---|---|---|
+| mesh chunks | 805 ms | 830 ms (+3%) |
+| chunk vertices | 118,557 | 116,142 (-2.0%) |
+| LOD total vertices | 85,126 | 85,081 |
+| carpet vertices | 2,040,184 | the same |
+
+The 3% is the blend, worked out only in chunks holding more than one loose ground, and kept for the look. Fewer vertices, as trunk prisms under 0.15 blocks thick have four sides and not eight.

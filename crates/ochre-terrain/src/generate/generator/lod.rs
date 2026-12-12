@@ -16,6 +16,7 @@ use crate::generate::columns::COARSE_CELL;
 use crate::generate::light::SkyLight;
 use crate::generate::region_store::{HeightSampler, RegionStore};
 use crate::generate::rocks::{rocks_near, Rock, ROCK_MAX_CELL};
+use crate::growth::{Growth, Plant, PLANT_MAX_CELL};
 use crate::generate::trees::grows_into;
 use crate::generate::trees::trees_near;
 use crate::generate::trees::Tree;
@@ -27,7 +28,7 @@ use bevy::math::I64Vec3;
 use bevy::math::IVec3;
 use bevy::math::Vec3;
 use ochre_base::biome::{BiomeId, Biomes};
-use ochre_base::block::BlockType;
+use ochre_base::block::{BlockType, Face};
 use crate::generate::region_store::{bed_top, stamp_fits, water_block_top};
 use ochre_base::terrain_source::{TerrainSample, TerrainSource, WaterKind};
 use ochre_base::WATER_LEVEL;
@@ -74,6 +75,7 @@ pub(super) struct GridGround<'a> {
     pub(super) size: i32,
     // the last point sampled, which trees ask about several times over
     pub(super) last: Option<(i64, i64, TerrainSample)>,
+    pub(super) growth: &'a dyn Growth,
 }
 
 impl GridGround<'_> {
@@ -110,6 +112,10 @@ impl TreeGround for GridGround<'_> {
 
     fn biome(&mut self, x: i64, z: i64) -> BiomeId {
         self.sample(x, z).biome
+    }
+
+    fn growth(&self) -> &dyn Growth {
+        self.growth
     }
 
     // From the climate alone, far cheaper than `trees`' terrain; the density byte can round it up by half a step.
@@ -249,6 +255,7 @@ impl LodBlocks {
                     cell,
                     size,
                     last: None,
+                    growth: regions.growth(),
                 };
                 let mut trees = trees_near(noise, &mut ground, min, min + span + cell);
                 trees.retain(|t| regions.draws_far_tree(I64Vec2::new(t.base.x, t.base.z)));
@@ -281,6 +288,9 @@ impl LodBlocks {
                     if cell < BOX_CROWN_CELL {
                         plant_tree(&mut cells, base, cell, tree);
                     }
+                }
+                if cell <= PLANT_MAX_CELL {
+                    boxes.extend(node_plants(regions, &mut ground, (min, min + span + cell), base, cell, size));
                 }
             }
             // leaves darken down from the top of each column's highest, see `canopy_shade`
@@ -390,8 +400,12 @@ impl LodBlocks {
         let span = (size + 1) as i64 * cell;
         let mut trees = Vec::new();
         let mut rocks = Vec::new();
+        let mut stemmed = Vec::new();
         if trees_may_reach(base.y - cell, base.y + span, lowest, highest) {
             let min = I64Vec2::new(base.x, base.z) - cell;
+            if (2..=PLANT_MAX_CELL).contains(&cell) {
+                stemmed = node_plants(regions, &mut heights, (min, min + span + cell), base, cell, size);
+            }
             trees = trees_near(regions.terrain(), &mut heights, min, min + span + cell);
             trees.retain(|t| regions.draws_far_tree(I64Vec2::new(t.base.x, t.base.z)));
             for tree in &trees {
@@ -415,6 +429,7 @@ impl LodBlocks {
                     at.cmpge(I64Vec3::ZERO).all() && at.cmplt(I64Vec3::splat(size as i64)).all()
                 })
                 .flat_map(|tree| far_boxes(tree, base, cell))
+                .chain(stemmed)
                 .collect()
         } else {
             Vec::new()
@@ -678,7 +693,7 @@ pub fn generate_lod_mesh(regions: Arc<RegionStore>, key: LodKey, flora: Option<F
     let cell_size = key.cell_size();
     // matches `lod_transform`
     let origin = key.min_block().as_vec3() + Vec3::splat(0.5 * cell_size as f32 - 0.5);
-    let tint = GrassTint::new(regions.terrain(), origin, cell_size as f32);
+    let tint = GrassTint::new(&regions, origin, cell_size as f32);
     let blocks = LodBlocks::sample_with(&regions, key, flora.is_some());
     let top = key.min_block().y + (blocks.size as i64 + 1) * cell_size;
     // the padded cells are already in `SkyLight::index` order
@@ -822,10 +837,62 @@ pub(super) fn far_boxes(tree: &Tree, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
             tint: tree.tint(),
             faces: BoxFaces::All,
             taper: 0.0,
-            shape: BoxShape::Card { facing: card.facing },
+            shape: BoxShape::Card { facing: card.facing, shading: card.facing },
         });
     }
     boxes
+}
+
+// A plant on stems in a mesh with lowest block `base` and `cell`-block cells.
+pub(super) fn plant_boxes(plant: Plant, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
+    let mesh_at = |block: Vec3| (block - base.as_vec3()) / cell as f32 - 0.5;
+    let stems = plant.stems.into_iter().map(|stem| TreeBox {
+        min: mesh_at(stem.foot - Vec3::new(stem.radius, 0.0, stem.radius)),
+        max: mesh_at(stem.foot + Vec3::new(stem.radius, stem.height, stem.radius)),
+        block: BlockType::Log,
+        tint: stem.tint,
+        faces: BoxFaces::Sides,
+        taper: 0.0,
+        shape: BoxShape::Trunk { lean: stem.lean / cell as f32, radius: stem.radius / cell as f32 },
+    });
+    let branches = plant.branches.into_iter().map(|branch| TreeBox {
+        min: mesh_at(branch.foot),
+        max: mesh_at(branch.foot),
+        block: BlockType::Leaves,
+        tint: branch.tint,
+        faces: BoxFaces::All,
+        taper: 0.0,
+        shape: BoxShape::Branch {
+            along: branch.along / cell as f32,
+            across: branch.across / cell as f32,
+            shading: branch.shading,
+            sprite: branch.sprite.tile(Face::Side),
+            segments: if cell == 1 { 2 } else { 1 },
+        },
+    });
+    stems.chain(branches).collect()
+}
+
+// The plants on stems in the node with lowest block `base`, `size` cells of `cell` blocks each way, standing in columns `min..max`.
+fn node_plants(regions: &RegionStore, ground: &mut impl TreeGround, (min, max): (I64Vec2, I64Vec2), base: I64Vec3, cell: i64, size: i32) -> Vec<TreeBox> {
+    let (land, growth) = (regions.terrain(), regions.growth());
+    let mut boxes = Vec::new();
+    for at in growth.plants(land, min, max, cell) {
+        if ground.wet(at.x, at.y) || ground.rocky(at.x, at.y) {
+            continue;
+        }
+        let foot = Vec3::new(at.x as f32 + 0.5, ground.height(at.x, at.y) as f32, at.y as f32 + 0.5);
+        if in_node(foot, base, cell, size) {
+            boxes.extend(plant_boxes(growth.plant(land, foot, cell), base, cell));
+        }
+    }
+    boxes
+}
+
+// Whether `at`, in world blocks, is in the node with lowest block `base`, `size` cells of `cell` blocks each way.
+fn in_node(at: Vec3, base: I64Vec3, cell: i64, size: i32) -> bool {
+    let cell_at = ((at - base.as_vec3()) / cell as f32).floor();
+    cell_at.cmpge(Vec3::ZERO).all() && cell_at.cmplt(Vec3::splat(size as f32)).all()
 }
 
 // Fills column (`cx`, `cz`) of the node at `base` given ground `height`, `gradient` and `temperature`.

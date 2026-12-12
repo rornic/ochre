@@ -1,12 +1,12 @@
-use ochre_base::terrain_source::TerrainSource as _;
+use ochre_base::terrain_source::TerrainSource;
 use std::sync::Arc;
 
-use bevy::math::Vec3;
+use bevy::math::{I64Vec2, Vec2, Vec3};
 use bevy::math::{I64Vec3, IVec3, U16Vec3};
 use bevy::platform::collections::HashMap;
 use bevy::render::mesh::{Indices, Mesh, VertexAttributeValues};
 
-use ochre_base::block::{BlockType, Tile};
+use ochre_base::block::{BlockType, Face, Tile};
 
 use super::buffers::{ChunkMeshes, GrassTint, MeshStyle};
 
@@ -238,9 +238,9 @@ fn test_a_chunk_knows_its_neighbours_steppe_columns() {
     let source = ChunkNeighbourhood::new(&chunk, &no_neighbors()).with_water(&regions, origin);
     for (x, z) in [(-1, 0), (-1, 5), (size, 3), (4, -2), (7, size + 1)] {
         let want = terrain.steppe((origin.x + x) as f64 + 0.5, (origin.z + z) as f64 + 0.5);
-        assert_eq!(want, source.steppe(x, z), "column {x},{z} past the chunk at {origin}");
+        assert_eq!(want, source.ground(x, z) == Some(Tile::SteppeTop), "column {x},{z} past the chunk at {origin}");
     }
-    assert!(source.steppe(-1, 0));
+    assert!(source.ground(-1, 0) == Some(Tile::SteppeTop));
 }
 
 #[test]
@@ -577,8 +577,9 @@ fn mesh_lod(lod: &LodBlocks) -> Mesh {
         super::chunk::sky_above(top, lod.cell),
         opacity,
     ));
-    let tint = GrassTint::new(
+    let tint = GrassTint::over(
         &*ochre_world::worldmap::test_terrain(3),
+        &crate::growth::NoGrowth,
         Vec3::ZERO,
         lod.cell as f32,
     );
@@ -686,7 +687,7 @@ fn test_only_full_detail_grass_below_the_top_layer_is_dirt() {
 fn test_grass_tint_matches_along_shared_edges() {
     let noise = ochre_world::worldmap::test_terrain(3);
     let chunk_tint =
-        |x: i64, z: i64| GrassTint::new(&noise, Vec3::new(x as f32, 0.0, z as f32) * 16.0, 1.0);
+        |x: i64, z: i64| GrassTint::over(&*noise, &crate::growth::NoGrowth, Vec3::new(x as f32, 0.0, z as f32) * 16.0, 1.0);
     let (here, east, south) = (chunk_tint(5, 5), chunk_tint(6, 5), chunk_tint(5, 6));
     for step in 0..=16 {
         let along = step as f32 - 0.5;
@@ -699,7 +700,7 @@ fn test_grass_tint_matches_along_shared_edges() {
     }
 
     // a LOD node four chunks across, its local units 4 blocks wide, starting at chunk (4, 4)
-    let node = GrassTint::new(&noise, Vec3::new(64.0, 0.0, 64.0) + Vec3::splat(1.5), 4.0);
+    let node = GrassTint::over(&*noise, &crate::growth::NoGrowth, Vec3::new(64.0, 0.0, 64.0) + Vec3::splat(1.5), 4.0);
     assert!(node
         .at(Vec3::splat(-0.5))
         .abs_diff_eq(chunk_tint(4, 4).at(Vec3::splat(-0.5)), 1e-5));
@@ -712,13 +713,13 @@ fn test_grass_tint_matches_along_shared_edges() {
 fn handover_tint_gap(seed: u32, node_corner: Vec3, scale: f32) -> f32 {
     let noise = ochre_world::worldmap::test_terrain(seed);
     // the node's local origin is half a cell back from its first block, as `GrassTint::new` takes it
-    let node = GrassTint::new(&noise, node_corner + Vec3::splat(0.5 * scale), scale);
+    let node = GrassTint::over(&*noise, &crate::growth::NoGrowth, node_corner + Vec3::splat(0.5 * scale), scale);
     let mut gap = 0.0f32;
     let chunks = (16.0 * scale / 16.0) as i64;
     for cz in 0..chunks {
         for cx in 0..chunks {
             let corner = node_corner + Vec3::new(cx as f32, 0.0, cz as f32) * 16.0;
-            let chunk = GrassTint::new(&noise, corner, 1.0);
+            let chunk = GrassTint::over(&*noise, &crate::growth::NoGrowth, corner, 1.0);
             for (dx, dz) in [(2.0, 2.0), (8.0, 8.0), (13.0, 5.0), (5.0, 13.0)] {
                 let world = corner + Vec3::new(dx, 0.0, dz);
                 let in_node = node.at((world - node_corner) / scale - Vec3::splat(0.5));
@@ -970,7 +971,7 @@ fn test_skirt_walls_are_lit_like_the_open_ground_they_hang_from() {
     // flat ground under open sky, cells a block across, and the cells beyond it solid
     let lod = flat_lod(8);
     let noise = ochre_world::worldmap::test_terrain(1);
-    let tint = super::buffers::GrassTint::new(&noise, Vec3::ZERO, 1.0);
+    let tint = super::buffers::GrassTint::over(&*noise, &crate::growth::NoGrowth, Vec3::ZERO, 1.0);
     let opacity = lod.cells.iter().map(BlockType::light_opacity).collect();
     let light = std::cell::LazyCell::new(|| {
         crate::generate::light::SkyLight::new(
@@ -1290,7 +1291,7 @@ fn test_a_lone_trees_trunk_is_a_thin_box_in_cells_four_to_eight_wide() {
                 key.cell_size(),
             )
         };
-        let tint = super::buffers::GrassTint::new(regions.terrain(), Vec3::ZERO, 1.0);
+        let tint = super::buffers::GrassTint::new(&regions, Vec3::ZERO, 1.0);
         let light = std::cell::LazyCell::new(|| {
             crate::generate::light::SkyLight::new(
                 IVec3::splat(-1),
@@ -1609,6 +1610,7 @@ fn tree_spots(regions: &Arc<RegionStore>, key: LodKey) -> (Spots, Spots) {
         cell,
         size,
         last: None,
+        growth: &crate::growth::NoGrowth,
     };
     let mut coarse: Vec<_> = trees_near(regions.terrain(), &mut ground, min, min + span + cell)
         .iter()
@@ -3586,7 +3588,7 @@ fn far_trees_cost_fewer_vertices_than_the_planted_cubes_they_replace() {
             tree.plant(I64Vec3::ZERO, cell, (IVec3::splat(-1), IVec3::splat(size)), |coord, block| {
                 cells[LodBlocks::index(size, coord)] = block;
             });
-            let tint = super::buffers::GrassTint::new(regions.terrain(), Vec3::ZERO, 1.0);
+            let tint = super::buffers::GrassTint::new(&regions, Vec3::ZERO, 1.0);
             let light = std::cell::LazyCell::new(|| {
                 crate::generate::light::SkyLight::new(IVec3::splat(-1), IVec3::splat(18), crate::generate::light::MAX_LIGHT, vec![0; 18 * 18 * 18])
             });
@@ -4279,6 +4281,8 @@ fn test_trunks_far_into_the_negative_world_are_not_read_by_the_shader_as_sculpte
     let bark: Vec<f32> = uvs.iter().zip(colours).filter(|(_, c)| c[3].round() as u8 == Tile::LogBark as u8 || c[3].round() as u8 == Tile::LogEnd as u8).map(|(uv, _)| uv[0]).collect();
     assert!(bark.len() > 8, "{} bark vertices", bark.len());
     assert!(bark.iter().all(|&u| u > -512.0), "bark at uv.x {}", bark.iter().cloned().fold(f32::MAX, f32::min));
+    let widest = uvs.iter().map(|uv| uv[1].abs()).fold(0.0, f32::max);
+    assert!(widest < 512.0, "a uv.y of {widest} leaves packing too coarse for the marks beside it");
 }
 
 // A level-1 node draws full detail's own shrubs, the only plants left blocks, which outlast `FloraFade::mid`.
@@ -4431,4 +4435,72 @@ fn test_a_games_inlay_takes_only_what_is_there() {
     };
     assert_eq!(block(top - 2), BlockType::Marble, "the vein isn't in the ground");
     assert_eq!(block(top + 3), BlockType::Air, "the vein stands in the air");
+}
+
+// A stem and a branch on every fourth column, a bush on every block, one painting and one shape of tree.
+struct Planted;
+
+const PLANTED: BlockType = BlockType::game(12);
+const PAVED: BlockType = BlockType::game(11);
+
+impl crate::growth::Growth for Planted {
+    fn plants(&self, _: &dyn TerrainSource, min: I64Vec2, max: I64Vec2, _: i64) -> Vec<I64Vec2> {
+        (min.x..max.x).flat_map(|x| (min.y..max.y).map(move |z| I64Vec2::new(x, z))).filter(|at| at.x % 4 == 0 && at.y % 4 == 0).collect()
+    }
+
+    fn plant(&self, _: &dyn TerrainSource, foot: Vec3, _: i64) -> crate::growth::Plant {
+        let stem = crate::growth::Stem { foot, lean: Vec2::new(0.4, 0.0), height: 3.0, radius: 0.05, tint: Vec3::ONE };
+        let branch = crate::growth::Branch { foot: foot + Vec3::Y * 2.0, along: Vec3::X, across: Vec3::Z * 0.5, shading: Vec3::Y, tint: Vec3::ONE, sprite: PLANTED };
+        crate::growth::Plant { stems: vec![stem], branches: vec![branch] }
+    }
+
+    fn bush(&self, _: &dyn TerrainSource, _: IVec3, _: &crate::grass::Place) -> Option<crate::growth::Bush> {
+        Some(crate::growth::Bush { offset: Vec2::ZERO, height: 1.0, half_width: 0.5, angle: 0.0, lean: Vec2::ZERO, tint: Vec3::ONE, foot: 0.5, sprite: BlockType::Shrub })
+    }
+
+    fn ground(&self, _: &dyn TerrainSource, _: f64, _: f64) -> Option<BlockType> {
+        Some(PAVED)
+    }
+
+    fn tree(&self, tree: crate::growth::Seedling) -> Option<crate::growth::TreeShape> {
+        Some(crate::growth::TreeShape { kind: tree.kind, trunk: 9, spread: 3.0, squash: 0.5, radius: 0.4, width: 2 })
+    }
+}
+
+#[test]
+fn what_a_game_grows_is_drawn_near_and_far_and_shapes_the_trees() {
+    let drawn = |planted: bool| {
+        let regions = Arc::new(RegionStore::new(ochre_world::worldmap::test_terrain(5)));
+        if planted {
+            regions.set_growth(Arc::new(Planted));
+        }
+        let at = forest_at(5);
+        let height = regions.sampler().ground_top(at.x, at.y);
+        let (coord, data) = (-1..=1)
+            .map(|up| ChunkCoordinate(ChunkCoordinate::containing(I64Vec3::new(at.x, height, at.y)).0 + I64Vec3::Y * up))
+            .map(|coord| (coord, Arc::new(generate_chunk(regions.clone(), coord))))
+            .max_by_key(|(_, data)| data.cover.len())
+            .unwrap();
+        let near = generate_chunk_mesh_with(data, vec![None; 26], coord, &regions, true);
+        // the ground may lie in the node over or under the chunk's
+        let key = LodKey::containing(coord, 1);
+        let far: Vec<_> = (-1..=1).filter_map(|up| super::lod::generate_lod_mesh(regions.clone(), LodKey { coord: key.coord + I64Vec3::Y * up, ..key }, None)).collect();
+        let carpet = near.carpet.as_ref().unwrap();
+        let count = |mesh: &Mesh, is: &dyn Fn(f32) -> bool| {
+            let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("no colours") };
+            colours.iter().filter(|c| is(c[3])).count()
+        };
+        let of = |block: BlockType, face: Face| move |alpha: f32| (alpha - block.tile(face).atlas_cell()).abs() < 0.5;
+        let stem = |alpha: f32| (alpha - Tile::LogBark.atlas_cell() - super::trees_mesh::STEM_MARK).abs() < 0.01;
+        let trees = crate::generate::trees::trees_near(regions.terrain(), &mut regions.sampler(), at - 500, at + 500);
+        let shapes = trees.iter().filter(|t| t.trunk == 9 && t.width() == 2 && t.trunk_radius() == 0.4).count();
+        let bushes = super::carpet::carpet_mesh(carpet, &regions, &[]).map_or(0, |m| count(&m, &of(BlockType::Shrub, Face::Side)));
+        let cards = super::carpet::bush_cards_mesh(carpet, &regions, &[]).map_or(0, |m| m.count_vertices());
+        let counts = [count(&near.opaque, &of(PLANTED, Face::Side)), count(&near.opaque, &stem), count(&near.opaque, &of(PAVED, Face::Top)), far.iter().map(|m| count(&m.opaque, &of(PLANTED, Face::Side))).sum(), bushes, cards];
+        (counts, shapes, trees.len())
+    };
+    let (counts, shapes, trees) = drawn(true);
+    assert!(counts.iter().all(|&n| n > 0), "near branches, stems, ground, far branches, bushes, cards: {counts:?}");
+    assert!(trees > 0 && shapes == trees, "{shapes} of {trees} trees have their game's shape");
+    assert_eq!(([0; 6], 0), { let (counts, shapes, _) = drawn(false); (counts, shapes) });
 }

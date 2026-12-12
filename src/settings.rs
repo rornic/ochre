@@ -74,11 +74,11 @@ mod tests {
         let world_light = std::fs::read_to_string("assets/shaders/world_light.wesl").unwrap();
         let painterly = std::fs::read_to_string("assets/shaders/painterly.wesl").unwrap();
         // the land's light is world_light.wesl's, which other materials share
-        assert!(world.contains("import super::world_light::painterly_world_light;"));
+        assert!(world.contains("import super::world_light::painterly_world_relief_light;"));
         assert!(world.contains("import super::painterly::painterly_saturation;"));
-        assert!(world_light.contains("import super::painterly::{FAR_VISIBILITY, Painterly, painterly_light};"));
+        assert!(world_light.contains("import super::painterly::{FAR_VISIBILITY, Painterly, painterly_relief_light};"));
         assert!(painterly.contains("const FAR_VISIBILITY"));
-        assert!(painterly.contains("fn painterly_light("));
+        assert!(painterly.contains("fn painterly_relief_light("));
     }
 
     #[test]
