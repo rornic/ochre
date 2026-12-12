@@ -309,56 +309,47 @@ def leaf(cv, x, y, length, width, angle, tone, rgb=None):
 SHRUB_STEM = (58, 46, 36)  # a woody brown, kept as drawn while the climate tints the leaves
 
 
-def branch(rng, cv, x, y, angle, length, width, depth, tips):
-    """A woody stem from (x, y) up along `angle`, forking `depth` more times; its tips and upper joints go in `tips`."""
-    bend = rng.uniform(-0.25, 0.25) * length
-    x1, y1 = x + np.cos(angle) * length, y + np.sin(angle) * length
-    tone = lambda f: tuple(int(c * f) for c in SHRUB_STEM)
-    stroke(cv, x, y, x1, y1, bend, width, width * 0.7, 0, 0, rgb=(tone(0.8), tone(1.05)))
-    tips.append((x1, y1, angle, depth))
-    if depth > 0:
-        for side in (-1, 1):
-            branch(rng, cv, x1, y1, angle + side * rng.uniform(0.2, 0.42), length * rng.uniform(0.55, 0.75), width * 0.7, depth - 1, tips)
-
-
 def shrub(rng, cv):
-    """A woody bush: thin stems fanning up from its foot and forking, with clumps of leaves along their upper parts and tips, gaps low down where the stems show."""
+    """A woody bush: stems fanning up from its foot, bare low down, each a leafy twig with side twigs above, so the wood runs unbroken to its leaves."""
     cv.narrow = 0.66
-    tips = []
-    for k in range(6):
-        a = -np.pi / 2 + (k - 2.5) * 0.2 + rng.uniform(-0.08, 0.08)
-        branch(rng, cv, 256 + rng.uniform(-30, 30), 506, a, rng.uniform(160, 200), 5.0, 2, tips)
-    # back to front by depth into the bush, so nearer, lighter clumps lie over the darker ones behind
-    clumps = []
-    for x, y, angle, depth in tips:
-        n = 14 if depth == 0 else 9
-        for _ in range(n):
-            r = rng.uniform(0, 30 if depth == 0 else 20)
-            t = rng.uniform(0, 2 * np.pi)
-            clumps.append((x + np.cos(t) * r, y + np.sin(t) * r * 0.8, angle, rng.uniform(0, 1)))
-    clumps.sort(key=lambda c: c[3])
-    for x, y, angle, near in clumps:
-        if y > 470:
-            continue
+    jobs = []
+    for k in range(7):
+        out = (k - 3) / 3
+        angle = -np.pi / 2 + out * 0.62 + rng.uniform(-0.06, 0.06)
+        twig(rng, cv, 256 + out * 26, 506, angle, 350 - 70 * abs(out) + rng.uniform(-20, 20), 5.0, 10, 5, jobs, bare=0.42)
+    jobs.sort(key=lambda j: j[4])
+    for x, y, angle, length, near in jobs:
         up = 1 - (y - 60) / 410  # lighter up the bush, as the sky lights its top
-        tone = 70 + 70 * up + 46 * near + rng.uniform(-14, 14)
-        leaf(cv, x, y, rng.uniform(30, 50), rng.uniform(12, 19), angle + rng.uniform(-1.2, 1.2), tone)
+        pointed_leaf(cv, x, y, angle, length * 1.1, 74 + 62 * up + 46 * near + rng.uniform(-12, 12))
+    shade_scraps(cv)
 
 
-def twig(rng, cv, x, y, angle, length, width, leaves, forks, jobs):
-    """A leafy twig from (x, y) along `angle`: a bowed stem with whole leaves growing off it in turn from side to side and one at its tip, and `forks` side twigs. Leaves go in `jobs`, to paint over the wood."""
+def shade_scraps(cv, least=1600):
+    """Wood glimpsed through gaps in the leaves, shut in by them or under `least` canvas pixels, becomes leaf shade, as up close it reads as brown lumps stuck on them."""
+    rgb, drawn = np.array(cv.rgb), np.asarray(cv.mask) > 0
+    wood, count = ndimage.label(drawn & (rgb.max(-1) != rgb.min(-1)))
+    open_air = np.unique(wood[ndimage.binary_dilation(~drawn, iterations=2)])
+    for k in range(1, count + 1):
+        scrap = wood == k
+        if k not in open_air or scrap.sum() < least:
+            rgb[scrap] = 70
+    cv.rgb.paste(Image.fromarray(rgb))
+
+
+def twig(rng, cv, x, y, angle, length, width, leaves, forks, jobs, bare=0.22):
+    """A leafy twig from (x, y) along `angle`: a bowed stem with whole leaves growing off it in turn from side to side and one at its tip, and `forks` side twigs, the first `bare` of it without either. Leaves go in `jobs`, to paint over the wood."""
     bend = rng.uniform(-0.16, 0.16) * length
     x1, y1 = x + np.cos(angle) * length, y + np.sin(angle) * length
     tone = lambda f: tuple(int(c * f) for c in SHRUB_STEM)
     stroke(cv, x, y, x1, y1, bend, width, width * 0.35, 0, 0, rgb=(tone(0.8), tone(1.1)))
     for i in range(leaves):
-        t = 0.22 + 0.78 * i / max(leaves - 1, 1)
+        t = bare + (1 - bare) * i / max(leaves - 1, 1)
         lx, ly = curve(x, y, x1, y1, bend, t)
         side = -1 if i % 2 else 1
         out = angle + (side * rng.uniform(0.65, 1.1) if i < leaves - 1 else rng.uniform(-0.2, 0.2))
         jobs.append((lx, ly, out, rng.uniform(50, 70) * (1.05 - 0.3 * t), rng.uniform(0, 1)))
     for k in range(forks):
-        t = 0.28 + 0.5 * (k + rng.uniform(0, 0.5)) / max(forks, 1)
+        t = bare + 0.06 + (0.72 - bare) * (k + rng.uniform(0, 0.5)) / max(forks, 1)
         fx, fy = curve(x, y, x1, y1, bend, t)
         side = -1 if k % 2 else 1
         twig(rng, cv, fx, fy, angle + side * rng.uniform(0.5, 0.85), length * rng.uniform(0.42, 0.6), width * 0.6, max(leaves - 3, 4), 0, jobs)

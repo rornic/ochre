@@ -305,7 +305,7 @@ fn block_mean(vertex_alpha: f32) -> vec4<f32> {
         vec3<f32>(0.4943, 0.4943, 0.4943), // seed grass
         vec3<f32>(0.6101, 0.6101, 0.6101), // feather grass
         vec3<f32>(0.4626, 0.3907, 0.5451), // steppe flower
-        vec3<f32>(0.2351, 0.2331, 0.2317), // shrub
+        vec3<f32>(0.2525, 0.2516, 0.2511), // shrub
         vec3<f32>(0.1383, 0.0388, 0.0245), // heath
         vec3<f32>(0.2477, 0.2459, 0.2447), // spray
         vec3<f32>(0.2479, 0.2462, 0.2450), // wide spray

@@ -55,6 +55,17 @@ fn is_spray(vertex_alpha: f32) -> bool {
     return vertex_alpha > f32(constants::FIRST_SPRAY_CELL) - 0.5 && vertex_alpha < f32(constants::FIRST_GAME_CELL) - 0.5;
 }
 
+// needs feel check: a branch turned this nearly edge-on to the view (its slimness, the cosine it faces it by) thins away over this span, as it would smear into a streak
+const SPRAY_EDGE: vec2<f32> = vec2<f32>(0.06, 0.2);
+
+// Whether a pixel of a thicket's branch is given up as too nearly edge-on, by the pixel's dither `threshold`. From its uvs alone, so the depth pass and the main one agree.
+fn edge_on(vertex_alpha: f32, uv: vec2<f32>, threshold: f32) -> bool {
+    let across = dpdx(uv);
+    let down = dpdy(uv);
+    let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
+    return is_spray(vertex_alpha) && smoothstep(SPRAY_EDGE.x, SPRAY_EDGE.y, facing) <= threshold;
+}
+
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
 fn is_game_flora(vertex_alpha: f32) -> bool {
     let slot = i32(floor(vertex_alpha + 0.5)) - i32(constants::FIRST_GAME_CELL);
@@ -70,7 +81,9 @@ fn stem_tint(vertex_alpha: f32, texel: vec3<f32>, tint: vec3<f32>) -> vec3<f32> 
     }
     let hi = max(texel.r, max(texel.g, texel.b));
     let lo = min(texel.r, min(texel.g, texel.b));
-    return mix(tint, vec3<f32>(1.0), smoothstep(0.1, 0.3, (hi - lo) / max(hi, 0.001)));
+    // a wood texel with a little leaf filtered into it takes the tint, or every stem ends in a pale rim
+    let coloured = select(vec2<f32>(0.1, 0.3), vec2<f32>(0.28, 0.45), vertex_alpha > f32(constants::FIRST_BIG_FLORA_CELL) - 0.5);
+    return mix(tint, vec3<f32>(1.0), smoothstep(coloured.x, coloured.y, (hi - lo) / max(hi, 0.001)));
 }
 
 // A plant's height in blocks, which `push_tuft` codes in its vertex alpha's fraction about the atlas cell.
