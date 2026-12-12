@@ -153,8 +153,8 @@ const TRODDEN_BLOCKS: f32 = 128.0;
 const TRODDEN_FADE: vec2<f32> = vec2<f32>(48.0, 60.0);
 
 // How far, 0..1, and which way (x, z) the carpet at `world` is trodden: zero for anything but a carpet clump.
-fn trodden(world: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-    if !is_carpet(uv) || fades_in(uv) {
+fn trodden(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>) -> vec3<f32> {
+    if !is_carpet(vertex_alpha, uv) || fades_in(uv) {
         return vec3<f32>(0.0);
     }
     let texel = textureSampleLevel(trodden_field, trodden_sampler, world.xz / TRODDEN_BLOCKS, 0.0);
@@ -217,8 +217,9 @@ fn is_stem(vertex_alpha: f32) -> bool {
     return abs(vertex_alpha - f32(constants::BARK_CELL) - 0.25) < 0.1;
 }
 
-fn is_carpet(uv: vec2<f32>) -> bool {
-    return uv.x > 1.5;
+// Only a plant's: bark and other blocks' uvs run past 1.5 too, and are never bent as grass.
+fn is_carpet(vertex_alpha: f32, uv: vec2<f32>) -> bool {
+    return is_flora(vertex_alpha) && uv.x > 1.5;
 }
 
 // A carpet card that grows in from the distance its uvs' v carries, as `CARPET_FADE_STEP`s from 2 up, rather than standing from the camera out:
@@ -228,8 +229,8 @@ fn fades_in(uv: vec2<f32>) -> bool {
 }
 
 // A card's own uv, 0..1, with a carpet clump's fades taken off.
-fn card_uv(uv: vec2<f32>) -> vec2<f32> {
-    if is_carpet(uv) {
+fn card_uv(vertex_alpha: f32, uv: vec2<f32>) -> vec2<f32> {
+    if is_carpet(vertex_alpha, uv) {
         return uv - 2.0 * floor(uv * 0.5) * vec2<f32>(1.0, select(0.0, 1.0, fades_in(uv)));
     }
     return uv;
@@ -242,10 +243,10 @@ fn card_uv(uv: vec2<f32>) -> vec2<f32> {
 // A carpet clump is also pressed by `press`, what `trodden` found at `world`.
 fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time: f32, press: vec3<f32>) -> vec3<f32> {
     // bending most at the tip, as a stem does
-    let bend = 1.0 - clamp(card_uv(uv).y, 0.0, 1.0);
+    let bend = 1.0 - clamp(card_uv(vertex_alpha, uv).y, 0.0, 1.0);
     var shrink = 0.0;
     var at = world;
-    if is_carpet(uv) {
+    if is_carpet(vertex_alpha, uv) {
         let fade = (floor(uv.x * 0.5) - 1.0) * CARPET_FADE_STEP;
         let height = flora_height(vertex_alpha);
         let far = distance(world, eye());
