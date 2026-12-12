@@ -350,6 +350,8 @@ const THIN_SIDES: usize = 6;
 // A thicket's stem is marked by this over its bark's cell, under the 0.5 every reader rounds away, so `foliage.wesl` parts it round a body as one piece, its uvs the way to its middle, and has a ring every so many blocks to bend at.
 const THICKET_STEM_MARK: f32 = 0.25;
 const STEM_RING: f32 = 0.5;
+// How far it reaches straight down past its foot, in blocks, as the ground is drawn up to about a block under its blocks' tops.
+const STEM_ROOT: f32 = 1.5;
 
 // One ring of a far trunk: its middle and its radii across x and z.
 #[derive(Clone, Copy)]
@@ -414,7 +416,7 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
     let narrows = if thin { 1.1 } else { 0.4 };
     // three rings so the bow shows, narrowing a little up the trunk, and a cap on its top
     let steps = if thin { ((max.y - min.y) * cell / STEM_RING).ceil().max(2.0) as usize } else { 2 };
-    let rings: Vec<FarRing> = (0..=steps)
+    let mut rings: Vec<FarRing> = (0..=steps)
         .map(|k| {
             let t = k as f32 / steps as f32;
             let off = lean * t * t;
@@ -424,6 +426,9 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
             }
         })
         .collect();
+    if thin {
+        rings.insert(0, FarRing { centre: rings[0].centre - Vec3::Y * STEM_ROOT / cell, ..rings[0] });
+    }
     let top = Vec3::new(centre.x + lean.x, max.y, centre.z + lean.y);
     let side = tree_box.block.tile(Face::Side).atlas_cell() + if thin { THICKET_STEM_MARK } else { 0.0 };
     let end = tree_box.block.tile(Face::Top).atlas_cell();
@@ -652,8 +657,19 @@ pub(super) fn mesh_trees<S: BlockSource>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generate::generator::source::BoxFaces;
     use crate::generate::trees::{Tree, TreeKind, TreeTints, MAX_LEAN};
     use bevy::math::I64Vec3;
+
+    #[test]
+    fn a_thin_stem_goes_down_into_the_ground_under_its_foot() {
+        let stem = TreeBox { min: Vec3::ZERO, max: Vec3::new(0.2, 4.0, 0.2), block: BlockType::Log, tint: Vec3::ONE, faces: BoxFaces::Sides, taper: 0.0, shape: BoxShape::Trunk { lean: Vec2::X, radius: 0.1 } };
+        let mut buffers = MeshBuffers::default();
+        far_shape(&mut buffers, &stem, Vec3::ONE, 1.0, 1.0);
+        let low = buffers.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        assert_eq!(low, -STEM_ROOT);
+        assert!(buffers.vertices.iter().filter(|v| v.position[1] <= 0.0).all(|v| (v.position[0] - 0.1).abs() < 0.2), "its root stands straight under its foot");
+    }
 
     #[test]
     fn a_trunk_starts_straight_leans_a_little_more_each_block_and_never_past_the_cap() {

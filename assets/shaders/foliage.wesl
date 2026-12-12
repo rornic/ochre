@@ -67,9 +67,7 @@ fn given_up(vertex_alpha: f32, world: vec3<f32>, uv: vec2<f32>, threshold: f32) 
     let down = dpdy(uv);
     let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
     let kept = smoothstep(SPRAY_EDGE.x, SPRAY_EDGE.y, facing) * smoothstep(SPRAY_NEAR.x, SPRAY_NEAR.y, distance(world, eye()));
-    // a stem goes from foot to tip, so none hangs cut off over the eye
-    let stem_kept = smoothstep(SPRAY_NEAR.x, SPRAY_NEAR.y, distance(world.xz, eye().xz));
-    return (is_spray(vertex_alpha) && kept <= threshold) || (is_stem(vertex_alpha) && stem_kept <= threshold);
+    return is_spray(vertex_alpha) && kept <= threshold;
 }
 
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
@@ -128,6 +126,9 @@ const PART_FLATTEN: f32 = 0.75;
 // needs feel check: a woody bush leans this share of a stem's way round a body and lies down this share of it, as its stems hold it up
 const WOODY_LEAN: f32 = 0.3;
 const WOODY_FLATTEN: f32 = 0.1;
+
+// A stem this near the eye across the ground, in blocks, slims to nothing and is whole again.
+const STEM_NEAR: vec2<f32> = vec2<f32>(0.3, 1.3);
 
 // needs feel check: a thicket's plants bend aside round a body, stems and leaves together, from this many times as far as the carpet, at most to this share of the carpet's reach clear of it, and dip by this share of the way they go
 const PLANT_REACH: f32 = 2.6;
@@ -262,7 +263,10 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
         at += plant_parted(world);
     } else if is_stem(vertex_alpha) {
         // by its middle, or its two sides go different ways and it spreads into a slab
-        at += plant_parted(world + vec3<f32>(uv.x, 0.0, uv.y));
+        let to_middle = vec3<f32>(uv.x, 0.0, uv.y);
+        let aside = plant_parted(world + to_middle);
+        // slimmer the nearer the eye, as one there would fill the view: solid meshes discard nothing, so it can't thin by pixels
+        at += aside + to_middle * (1.0 - smoothstep(STEM_NEAR.x, STEM_NEAR.y, distance((world + to_middle + aside).xz, eye().xz)));
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn
         let height = flora_height(vertex_alpha);
