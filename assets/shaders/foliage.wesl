@@ -50,6 +50,11 @@ fn is_flora(vertex_alpha: f32) -> bool {
     return (vertex_alpha > f32(constants::FIRST_FLORA_CELL) - 0.5 && vertex_alpha < f32(constants::FIRST_GAME_CELL) - 0.5) || is_game_flora(vertex_alpha);
 }
 
+// Whether it's a leafy branch held up on a thicket's stem: flora that keeps its size with distance and casts a shadow.
+fn is_spray(vertex_alpha: f32) -> bool {
+    return vertex_alpha > f32(constants::FIRST_SPRAY_CELL) - 0.5 && vertex_alpha < f32(constants::FIRST_GAME_CELL) - 0.5;
+}
+
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
 fn is_game_flora(vertex_alpha: f32) -> bool {
     let slot = i32(floor(vertex_alpha + 0.5)) - i32(constants::FIRST_GAME_CELL);
@@ -105,6 +110,11 @@ const PART_FLATTEN: f32 = 0.75;
 const WOODY_LEAN: f32 = 0.3;
 const WOODY_FLATTEN: f32 = 0.1;
 
+// needs feel check: a thicket's branch swings this share of its length aside round a body and drops this share, at every height up to this far over the eye, where it gives over this many blocks
+const SPRAY_SWING: f32 = 0.8;
+const SPRAY_DROP: f32 = 0.1;
+const SPRAY_REACH: vec2<f32> = vec2<f32>(0.4, 1.8);
+
 // How far a pressed clump is lifted toward white at its tip and, less, its root, showing its paler underside, at full press.
 const TRODDEN_PALE: f32 = 0.3;
 const TRODDEN_PALE_ROOT: f32 = 0.2;
@@ -135,8 +145,8 @@ fn trodden_tint(tint: vec3<f32>, press: f32, bend: f32) -> vec3<f32> {
 }
 
 // How far a carpet vertex at `world` is pressed aside by the places `carpet::part_carpet` hands the shader,
-// and by `trodden`'s `press`.
-fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>, woody: bool) -> vec3<f32> {
+// and by `trodden`'s `press`: aside by `give.x` of its `height` and down by `give.y`.
+fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>, give: vec2<f32>) -> vec3<f32> {
     var push = vec2<f32>(0.0);
     var flattened = press.x;
     push += press.yz * press.x;
@@ -153,7 +163,6 @@ fn parted(world: vec3<f32>, bend: f32, height: f32, press: vec3<f32>, woody: boo
     }
     push /= max(length(push), 1.0);
     // by the square of how far up, so a clump of several segments curves away rather than tipping over straight
-    let give = select(vec2<f32>(PART_LEAN, PART_FLATTEN), vec2<f32>(PART_LEAN * WOODY_LEAN, PART_FLATTEN * WOODY_FLATTEN), woody);
     return vec3<f32>(push.x * give.x, -flattened * give.y, push.y * give.x) * bend * bend * height;
 }
 
@@ -198,7 +207,13 @@ fn swayed(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>, coarse: bool, time
         if !fades_in(uv) {
             // a shrub's cell is the first big flora's
             let woody = i32(floor(vertex_alpha + 0.5)) == i32(constants::FIRST_BIG_FLORA_CELL);
-            at += parted(world, bend, height, press, woody) * (1.0 - shrink);
+            let give = select(vec2<f32>(PART_LEAN, PART_FLATTEN), vec2<f32>(PART_LEAN * WOODY_LEAN, PART_FLATTEN * WOODY_FLATTEN), woody);
+            at += parted(world, bend, height, press, give) * (1.0 - shrink);
+        }
+    } else if is_spray(vertex_alpha) {
+        let reached = 1.0 - smoothstep(SPRAY_REACH.x, SPRAY_REACH.y, world.y - eye().y);
+        if reached > 0.0 {
+            at += parted(world, bend, flora_height(vertex_alpha), vec3<f32>(0.0), vec2<f32>(SPRAY_SWING, SPRAY_DROP)) * reached;
         }
     } else if is_flora(vertex_alpha) {
         // far off its tip sinks to its root, so the meadow thins out with no edge where flora stops being drawn

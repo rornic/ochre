@@ -668,7 +668,7 @@ pub(crate) const FLORA_HEIGHT_CODE: f32 = 0.4;
 // A half-float's step at atlas cells 32 to 39 is 1/32, so a coded height is good to half that many heights a unit.
 pub(crate) const FLORA_HEIGHT_STEP: f32 = FLORA_HEIGHT_SPAN / (2.0 * FLORA_HEIGHT_CODE) / 64.0;
 
-fn flora_height_code(height: f32) -> f32 {
+pub(super) fn flora_height_code(height: f32) -> f32 {
     ((height / FLORA_HEIGHT_SPAN).clamp(0.0, 1.0) * 2.0 - 1.0) * FLORA_HEIGHT_CODE
 }
 

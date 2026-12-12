@@ -79,6 +79,8 @@ TILES = [
     dict(name="SteppeFlower", derive="sprite"),
     dict(name="Shrub", derive="sprite", grey=187),
     dict(name="Heath", derive="sprite", grey=187),
+    dict(name="Spray", derive="sprite", grey=187),
+    dict(name="SprayWide", derive="sprite", grey=187),
 ]
 
 

@@ -4,7 +4,7 @@ use super::source::BlockSource;
 use crate::chunk::ChunkData;
 use crate::floor::Floor;
 use crate::generate::light::{SkyLight, MAX_LIGHT};
-use crate::grass::{grass_at, scrub_in, smoothstep, tall_scrub_in, Country, Cover, Place};
+use crate::grass::{grass_at, scrub_in, scrub_stature, smoothstep, tall_scrub_in, Country, Cover, Place};
 use bevy::math::{IVec3, Vec2, Vec3};
 use bevy::render::mesh::Mesh;
 use ochre_base::block::{BlockType, Face};
@@ -39,11 +39,12 @@ const ACCENT_FADE: (u32, u32) = (50, 63);
 /// How far from the camera the carpet reaches, in blocks: its last clump's fade.
 pub const CARPET_REACH: f32 = MAIN_FADE.1 as f32 * FADE_STEP;
 
-// Scrub: the most bushes a block holds in a thicket's heart, a bush's height, how much taller in a thicket, and its half width and lean as shares of its height.
+// Scrub: the most bushes a block holds in a thicket's heart, a bush's height from knee-high to over the head and how much likelier a low one is, how much taller in a thicket, and its half width and lean as shares of its height.
 const SCRUB_MOST: f32 = 0.2;
-const SCRUB_HEIGHT: (f32, f32) = (1.1, 1.6);
+const SCRUB_HEIGHT: (f32, f32) = (0.5, 2.7);
+const SCRUB_LOW: f32 = 1.4;
 const THICKET: (f32, f32) = (0.75, 1.0);
-const THICKET_RISE: f32 = 0.9;
+const THICKET_RISE: f32 = 0.8;
 const SCRUB_HALF_WIDTH: (f32, f32) = (0.4, 0.55);
 const SCRUB_LEAN: f32 = 0.35;
 // Bushes over this tall stand in three segments, others in two, so they bend round a body as a stem does.
@@ -51,6 +52,8 @@ const SCRUB_TALL: f32 = 1.6;
 // needs feel check: a bush's leaves against the grass's tint, and how dark its foot
 const SCRUB_TINT: Vec3 = Vec3::new(0.78, 0.9, 0.66);
 const SCRUB_ROOT: f32 = 0.45;
+// needs feel check: how far each bush's colour strays to yellower or bluer
+const SCRUB_HUE: f32 = 0.07;
 // The fades a bush shrinks away over, about 40 to 51 blocks, as its middle card grows in, and the card's own, about 142 to 152.
 const SCRUB_FADE: (u32, u32) = (32, 40);
 const SCRUB_CARD_FADE: (u32, u32) = (112, 120);
@@ -227,9 +230,9 @@ fn bush(column: &Column, origin: IVec3, place: &Place, grass_tint: &GrassTint, n
         return None;
     }
     let (y, facing) = column.surface(offset);
-    let height = between(SCRUB_HEIGHT, jitter(3)) + THICKET_RISE * smoothstep(THICKET.0, THICKET.1, thick) * jitter(4);
+    let height = between(SCRUB_HEIGHT, libm::powf(jitter(3), SCRUB_LOW)) * scrub_stature(noise.seed(), x, z) + THICKET_RISE * smoothstep(THICKET.0, THICKET.1, thick) * jitter(4);
     let root = (top + offset).with_y(y - SINK);
-    let tip = grass_tint.ground_at(root) * column.shade * SCRUB_TINT * (TIP_LIFT + (jitter(5) - 0.5) * 2.0 * TINT_WANDER);
+    let tip = grass_tint.ground_at(root) * column.shade * SCRUB_TINT * hue(jitter(12)) * (TIP_LIFT + (jitter(5) - 0.5) * 2.0 * TINT_WANDER);
     Some(Bush {
         tuft: Tuft {
             root,
@@ -243,6 +246,12 @@ fn bush(column: &Column, origin: IVec3, place: &Place, grass_tint: &GrassTint, n
         tints: (tip * SCRUB_ROOT, tip),
         fade: fade_code(SCRUB_FADE, jitter(11)),
     })
+}
+
+// A plant's tint strayed a little yellower or bluer, by `unit` 0..1.
+fn hue(unit: f32) -> Vec3 {
+    let by = (unit - 0.5) * 2.0 * SCRUB_HUE;
+    Vec3::new(1.0 + by, 1.0, 1.0 - by)
 }
 
 fn place_of<'a>(column: &Column, world: IVec3, noise: &'a dyn TerrainSource) -> Place<'a> {

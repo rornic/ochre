@@ -8,7 +8,7 @@ import bevy_pbr::{
 import bevy_render::globals::Globals;
 import super::block_texture::{block_alpha_at, foliage_level, material_fade};
 import super::dither::dither_threshold;
-import super::foliage::{card_uv, is_flora, is_leaf, leaf_holes_filled, swayed, trodden};
+import super::foliage::{card_uv, is_flora, is_leaf, is_spray, leaf_holes_filled, swayed, trodden};
 import super::curvature::{curved, curved_last, eye};
 
 // the prepass's view bindings are the view and then the frame's globals, see Bevy's `PrepassPipeline`
@@ -37,8 +37,8 @@ fn vertex(vertex_in: prepass_io::Vertex) -> prepass_io::VertexOutput {
     out.color = vertex.color;
     out.position = position_world_to_clip(out.world_position.xyz);
 @if(VIEW_PROJECTION_ORTHOGRAPHIC) {
-    // plants cast no sun shadow: every blade striping the ground read as ink, not painted shade
-    if is_flora(vertex.color.a) {
+    // plants on the ground cast no sun shadow: every blade striping the ground read as ink, not painted shade
+    if is_flora(vertex.color.a) && !is_spray(vertex.color.a) {
         out.position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 }

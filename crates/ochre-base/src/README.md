@@ -9,7 +9,7 @@ The lowest layer of the Ochre workspace: the types every other crate shares. It 
   - `BlockType` (`#[repr(u8)]`, 34 variants from `Air` to `CompactedShale`) with `occlusion_weight`, `light_opacity`, `is_solid`, `is_opaque`, `is_targetable`, `is_breakable`, `is_compacted`, `compacted`, `name`, `is_flora`, `tile(Face)`, `lod_tile`.
   - `Face` (`Top`/`Side`/`Bottom`, `Face::of_normal_y`).
   - `Tile` (`#[repr(u8)]` atlas cells) with `material_layer`, `foliage_layer`, `atlas_cell`, `tinted`, and consts `LEAVES_LAYER` (22), `FIRST_FLORA_LAYER` (23), `FIRST_FLORA` (`Tile::TallGrass`).
-  - `TILE_COUNT` (37), `MATERIAL_FILES` (31 painted-material names in array-layer order), `MATERIAL_LAYERS`.
+  - `TILE_COUNT` (42), `MATERIAL_FILES` (36 painted-material names in array-layer order), `MATERIAL_LAYERS`.
 - `math.rs`: `smoothstep` (f32), `smoothstep_f64`, `ease`.
 - `noise.rs`: `hash`, `unit`, `perlin`, `perlin3`, `fbm`, `fbm_filtered`, `ridged`, `resolved`.
 - `features.rs`: `ReliefKind` (10 variants: Crevasses, Seracs, Pingos, PatternedGround, TundraHills, Drumlins, Yardangs, Kopjes, Gullies, Hummocks), `ReliefCtx { gradient, downhill, ridge_angle, wind }`, `offset(kind, seed, x, z, cell, ctx)`, `MAX_OFFSET` (18.0).
@@ -20,7 +20,7 @@ The lowest layer of the Ochre workspace: the types every other crate shares. It 
 
 ## Invariants
 - `WorldBounds::validate` requires `min_y <= -64`, `max_y >= 128`, `min_y < max_y`, both multiples of 16, and both within +-1,048,576 (`lib.rs:WorldBounds::validate`); `max_y` is exclusive.
-- `BlockType` is `#[repr(u8)]` and `Tile` is `#[repr(u8)]`; `Tile` order is the atlas cell order and is read by shaders (`block.rs` comments on `Tile`, `FIRST_FLORA`; test `test_tile_count_matches_the_last_tile` pins `TILE_COUNT == Heath + 1` and `Heath == Shrub + 1`).
+- `BlockType` is `#[repr(u8)]` and `Tile` is `#[repr(u8)]`; `Tile` order is the atlas cell order and is read by shaders (`block.rs` comments on `Tile`, `FIRST_FLORA`; test `test_tile_count_matches_the_last_tile` pins `TILE_COUNT == SprayWide + 1` and `SprayWide == Shrub + 3`).
 - Flora tiles are the atlas's last 8 (`TILE_COUNT - FIRST_FLORA == 8`); flora has `light_opacity` 0, `occlusion_weight` 0.0, is not solid and is not opaque (test `test_flora_hides_and_shades_nothing`).
 - `MATERIAL_FILES` order must match `Tile::material_layer` and `Tile::foliage_layer`; each tile's CamelCase name snake-cased equals its file (test `test_material_layers_follow_the_file_list`), and every layer is either world-space or foliage (test `test_foliage_layers_follow_the_file_list`). `Tile::Stone` and `Tile::CompactedStone` share shale's layers 9 and 21.
 - `is_opaque` means `light_opacity == MAX_LIGHT`, so only Leaves (1) and Water (2) are non-opaque; Ice is opaque and solid with occlusion weight 1.0 (`block.rs:BlockType::is_opaque`, test `test_ice_is_opaque_and_solid`).

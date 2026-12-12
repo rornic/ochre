@@ -249,14 +249,17 @@ pub enum Tile {
     SteppeFlower,
     Shrub,
     Heath,
+    // leafy branches held out from a thicket's stems, which no block draws, see `Tile::FIRST_SPRAY`
+    Spray,
+    SprayWide,
     // one per game block, drawing its game's material, after the flora so no engine tile moves
     Game0, Game1, Game2, Game3, Game4, Game5, Game6, Game7, Game8, Game9, Game10, Game11, Game12, Game13, Game14, Game15,
 }
 
-pub const TILE_COUNT: usize = 40;
+pub const TILE_COUNT: usize = 42;
 
 // The painted materials in layer order, each `assets/textures/materials/<name>.png`; placeholder stone draws shale's.
-pub const MATERIAL_FILES: [&str; 34] = [
+pub const MATERIAL_FILES: [&str; 36] = [
     "dirt",
     "grass_top",
     "sand",
@@ -291,6 +294,8 @@ pub const MATERIAL_FILES: [&str; 34] = [
     "steppe_flower",
     "shrub",
     "heath",
+    "spray",
+    "spray_wide",
     // ground again, last so no layer above moves: the steppe's, drawn by `steppe_ground.py`
     "steppe_top",
 ];
@@ -324,7 +329,7 @@ impl Tile {
             Tile::CompactedSandstone => Some(19),
             Tile::CompactedGranite => Some(20),
             Tile::CompactedShale | Tile::CompactedStone => Some(21),
-            Tile::SteppeTop => Some(33),
+            Tile::SteppeTop => Some(35),
             // a game's plant draws its layer as a sprite, see `foliage_layer`
             game if game.game_flora() => None,
             game if game as u8 >= Tile::Game0 as u8 => Some(MATERIAL_LAYERS as u8 + game as u8 - Tile::Game0 as u8),
@@ -371,6 +376,8 @@ impl Tile {
                 | Tile::SeedGrass
                 | Tile::FeatherGrass
                 | Tile::Shrub
+                | Tile::Spray
+                | Tile::SprayWide
         )
     }
 
@@ -379,13 +386,15 @@ impl Tile {
         matches!(self, Tile::Poppy | Tile::Dandelion | Tile::SteppeFlower)
     }
 
-    // The flora sprites whose coloured texels keep their colour under the tint, a bit each from the first flora's cell up: the `stem_tinted` flowers' heads, and the shrub's woody stems under its tinted leaves.
+    // The flora sprites whose coloured texels keep their colour under the tint, a bit each from the first flora's cell up: the `stem_tinted` flowers' heads, and the shrub's and sprays' woody stems under their tinted leaves.
     pub fn stem_tinted_flora() -> u32 {
-        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower, Tile::Shrub].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
+        [Tile::Poppy, Tile::Dandelion, Tile::SteppeFlower, Tile::Shrub, Tile::Spray, Tile::SprayWide].iter().fold(0, |mask, t| mask | 1 << (*t as u8 - Tile::FIRST_FLORA as u8))
     }
 
     // The first of the flora sprites, which run up to the game blocks' tiles, see `BlockType::is_flora`.
     pub const FIRST_FLORA: Tile = Tile::TallGrass;
+    // The first of the branches held up off the ground, flora that neither shrinks into its root with distance nor goes without a shadow, see `is_spray` in `foliage.wesl`.
+    pub const FIRST_SPRAY: Tile = Tile::Spray;
     pub const FIRST_GAME: Tile = Tile::Game0;
 }
 
@@ -540,9 +549,9 @@ mod tests {
 
     #[test]
     fn test_tile_count_matches_the_last_tile() {
-        assert_eq!(TILE_COUNT, Tile::Heath as usize + 1);
+        assert_eq!(TILE_COUNT, Tile::SprayWide as usize + 1);
         // the shaders take every cell from the shrub's on as a big plant's, see `block_alpha_at`
-        assert_eq!(Tile::Heath as usize, Tile::Shrub as usize + 1);
+        assert_eq!(Tile::SprayWide as usize, Tile::Shrub as usize + 3);
     }
 
     // `GrassTop` as `grass_top`.
@@ -627,6 +636,8 @@ mod tests {
             Tile::SteppeFlower,
             Tile::Shrub,
             Tile::Heath,
+            Tile::Spray,
+            Tile::SprayWide,
         ] {
             let layer = tile.foliage_layer().unwrap() as usize;
             assert_eq!(file_name(tile), MATERIAL_FILES[layer]);
@@ -636,7 +647,7 @@ mod tests {
         // every layer is a world-space material or a foliage layer, so none is orphaned: steppe ground follows foliage
         assert_eq!(
             MATERIAL_LAYERS,
-            Tile::FIRST_FLORA_LAYER as usize + (Tile::Heath as usize - Tile::FIRST_FLORA as usize) + 1 + 1
+            Tile::FIRST_FLORA_LAYER as usize + (Tile::SprayWide as usize - Tile::FIRST_FLORA as usize) + 1 + 1
         );
         assert_eq!(Some(MATERIAL_LAYERS as u8 - 1), Tile::SteppeTop.material_layer());
     }
@@ -689,7 +700,7 @@ mod tests {
         }
         assert!(!BlockType::Grass.is_flora() && !BlockType::Leaves.is_flora());
         // the shaders take every tile from the first flora's on as a plant's, see `foliage.wesl`
-        assert_eq!(10, TILE_COUNT - Tile::FIRST_FLORA as usize);
+        assert_eq!(12, TILE_COUNT - Tile::FIRST_FLORA as usize);
     }
 
     #[test]

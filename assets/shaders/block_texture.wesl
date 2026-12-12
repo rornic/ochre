@@ -110,7 +110,7 @@ fn block_sample(uv: vec2<f32>, vertex_alpha: f32, footprint: BlockFootprint) -> 
 
 // The painted material layer each atlas cell draws, -1 for the leaves, flora and water: `Tile::material_layer`,
 // which a test checks this against.
-const MATERIAL_LAYER_TABLE: array<i32, 40> = array<i32, 40>(
+const MATERIAL_LAYER_TABLE: array<i32, 42> = array<i32, 42>(
     9, // stone
     1, // grass top
     2, // sand
@@ -140,7 +140,7 @@ const MATERIAL_LAYER_TABLE: array<i32, 40> = array<i32, 40>(
     9, // shale
     20, // compacted granite
     21, // compacted shale
-    33, // steppe top
+    35, // steppe top
     -1, // tall grass
     -1, // fern
     -1, // poppy
@@ -151,6 +151,8 @@ const MATERIAL_LAYER_TABLE: array<i32, 40> = array<i32, 40>(
     -1, // steppe flower
     -1, // shrub
     -1, // heath
+    -1, // spray
+    -1, // wide spray
 );
 
 fn material_layer(vertex_alpha: f32) -> i32 {
@@ -264,7 +266,7 @@ fn block_mean(vertex_alpha: f32) -> vec4<f32> {
     if vertex_alpha > f32(constants::FIRST_GAME_CELL) - 0.5 {
         return material_color * vec4<f32>(textureSampleLevel(materials, materials_sampler, vec2<f32>(0.5), material_layer(vertex_alpha), 9.0).rgb, 1.0);
     }
-    var means = array<vec3<f32>, 40>(
+    var means = array<vec3<f32>, 42>(
         vec3<f32>(0.0794, 0.0919, 0.1288), // stone
         vec3<f32>(0.4989, 0.4989, 0.4989), // grass top
         vec3<f32>(0.7134, 0.4024, 0.2341), // sand
@@ -303,8 +305,10 @@ fn block_mean(vertex_alpha: f32) -> vec4<f32> {
         vec3<f32>(0.4943, 0.4943, 0.4943), // seed grass
         vec3<f32>(0.6101, 0.6101, 0.6101), // feather grass
         vec3<f32>(0.4626, 0.3907, 0.5451), // steppe flower
-        vec3<f32>(0.2301, 0.2277, 0.2262), // shrub
+        vec3<f32>(0.2351, 0.2331, 0.2317), // shrub
         vec3<f32>(0.1383, 0.0388, 0.0245), // heath
+        vec3<f32>(0.2477, 0.2459, 0.2447), // spray
+        vec3<f32>(0.2479, 0.2462, 0.2450), // wide spray
     );
     let atlas_cell = u32(floor(vertex_alpha + 0.5));
     return material_color * vec4<f32>(means[atlas_cell], 1.0);

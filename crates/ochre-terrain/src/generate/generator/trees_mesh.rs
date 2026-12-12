@@ -1,6 +1,6 @@
 use super::buffers::{stored_normal, GrassTint, MeshBuffers, UNFOLDED};
 
-use super::mesh::{between, hash01};
+use super::mesh::{between, flora_height_code, hash01};
 use super::shading::face_light;
 use super::source::{BlockSource, BoxShape, TreeBox, TreeFaces};
 use crate::generate::light::SkyLight;
@@ -282,20 +282,6 @@ fn card_outline(world: IVec3, centre: Vec3, right: Vec3, up: Vec3, half: f32) ->
     })
 }
 
-// A ragged card's rim: this many corners, every other one drawn in to this share of the reach, so its edge is short notches rather than long straight runs against the sky.
-const RAGGED_RIM: usize = 10;
-const RAGGED_NOTCH: (f32, f32) = (0.45, 0.7);
-
-fn ragged_outline(world: IVec3, centre: Vec3, right: Vec3, up: Vec3, half: f32) -> [Vec3; RAGGED_RIM] {
-    std::array::from_fn(|k| {
-        let angle = (k as f32 + (hash01(world, 140 + k as u32) - 0.5) * 0.5) * TAU / RAGGED_RIM as f32;
-        let (sin, cos) = libm::sincosf(angle);
-        let out = between(RIM_REACH, hash01(world, 160 + k as u32));
-        let reach = half * if k % 2 == 1 { out * between(RAGGED_NOTCH, hash01(world, 180 + k as u32)) } else { out };
-        centre + (right * cos + up * sin) * reach
-    })
-}
-
 /// What a leaf's card faces by: a pine's cone from its offset from the trunk, or the way a broadleaf's crown faces.
 #[derive(Clone, Copy)]
 pub(super) enum Crown {
@@ -364,15 +350,40 @@ struct FarRing {
     radius: Vec2,
 }
 
-/// Draws `tree_box`, not a cuboid, as what it stands for: a bowed trunk prism or crown card; `cell` blocks a cell.
+// How far a branch's tip droops and how dark its foot is, against its length and its tip.
+const SPRAY_DROOP: f32 = 0.12;
+const SPRAY_FOOT: f32 = 0.7;
+
+// A painted branch from `foot`, its sprite's foot there and its tip at the end of `along`, so `foliage.wesl` swings it about its root.
+#[allow(clippy::too_many_arguments)]
+fn spray(buffers: &mut MeshBuffers, foot: Vec3, (along, across, shading): (Vec3, Vec3, Vec3), (wide, segments): (bool, u32), tint: Vec3, cell: f32, light: f32) {
+    let length = along.length();
+    let tile = if wide { Tile::SprayWide } else { Tile::Spray };
+    let alpha = tile.atlas_cell() + flora_height_code(length * cell);
+    let mut vertices = Vec::new();
+    for k in 0..=segments {
+        let t = k as f32 / segments as f32;
+        let at = foot + along * t - Vec3::Y * (SPRAY_DROOP * length * t * t);
+        let colour = (tint * between((SPRAY_FOOT, 1.0), t)).extend(alpha).to_array();
+        vertices.extend([(at - across, shading, [0.0, 1.0 - t], colour), (at + across, shading, [1.0, 1.0 - t], colour)]);
+    }
+    let triangles: Vec<[u32; 3]> = (0..segments).flat_map(|k| [[2 * k, 2 * k + 2, 2 * k + 1], [2 * k + 1, 2 * k + 2, 2 * k + 3]]).collect();
+    buffers.push_double_sided_mesh(&vertices, light, &triangles);
+}
+
+/// Draws `tree_box`, not a cuboid, as what it stands for: a bowed trunk prism, crown card or leafy branch; `cell` blocks a cell.
 pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec3, cell: f32, light: f32) {
     let (min, max) = (tree_box.min, tree_box.max);
     let (centre, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    if let BoxShape::Card { facing, shading, ragged } = tree_box.shape {
+    if let BoxShape::Spray { along, across, shading, wide, segments } = tree_box.shape {
+        spray(buffers, centre, (along, across, shading), (wide, segments), tint, cell, light);
+        return;
+    }
+    if let BoxShape::Card { facing, shading } = tree_box.shape {
         // one of a far crown's few cards, in a fan like a near one, hashed by where it is
         let world = (centre * 16.0).as_ivec3();
         let (right, up) = card_frame(facing, hash01(world, 95));
-        let outline: Vec<Vec3> = if ragged { ragged_outline(world, centre, right, up, half.x).to_vec() } else { card_outline(world, centre, right, up, half.x).to_vec() };
+        let outline = card_outline(world, centre, right, up, half.x);
         let colour = tint.extend(tree_box.block.tile(Face::Side).atlas_cell()).to_array();
         let mut vertices = vec![(centre, shading, [0.0, 0.0], colour)];
         for &corner in &outline {
@@ -390,14 +401,16 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
         return;
     };
     // a stem thinner than `THIN_STEM` blocks reads as round with fewer sides
-    let sides = if radius * cell < THIN_STEM { THIN_SIDES } else { FAR_SIDES };
+    let thin = radius * cell < THIN_STEM;
+    let sides = if thin { THIN_SIDES } else { FAR_SIDES };
+    let narrows = if thin { 1.1 } else { 0.4 };
     // three rings so the bow shows, narrowing a little up the trunk, and a cap on its top
     let rings: Vec<FarRing> = [0.0f32, 0.5, 1.0]
         .map(|t| {
             let off = lean * t * t;
             FarRing {
                 centre: Vec3::new(centre.x + off.x, min.y + (max.y - min.y) * t, centre.z + off.y),
-                radius: Vec2::splat(radius * (1.2 - 0.4 * t)),
+                radius: Vec2::splat(radius * (1.2 - narrows * t)),
             }
         })
         .to_vec();
@@ -431,6 +444,11 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
             triangles.push([a, c, a + 1]);
             triangles.push([a + 1, c, c + 1]);
         }
+    }
+    // a thin stem comes to a point in its leaves, so it needs no cap
+    if thin {
+        buffers.push_double_sided_mesh(&vertices, light, &triangles);
+        return;
     }
     // a cap is a fan from a pole to the top ring
     let ring = rings.len() as u32 - 1;

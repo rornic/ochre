@@ -266,6 +266,8 @@ impl Material for ChunkMaterial {
             "FIRST_BIG_FLORA_CELL".into(),
             Tile::Shrub.atlas_cell() as u32,
         );
+        // branches held up off the ground, flora that keeps its size and shadow, see `is_spray` in `foliage.wesl`
+        let first_spray_cell = ShaderDefVal::UInt("FIRST_SPRAY_CELL".into(), Tile::FIRST_SPRAY.atlas_cell() as u32);
         // the flowers whose stems take the vertex tint while their heads don't, see `stem_tint` in `foliage.wesl`
         let stem_tinted_flora = ShaderDefVal::UInt("STEM_TINTED_FLORA".into(), Tile::stem_tinted_flora());
         // a game's blocks come after the flora and draw their own layers past the engine's, see `Tile::material_layer`
@@ -301,6 +303,7 @@ impl Material for ChunkMaterial {
             first_flora_cell,
             stem_tinted_flora,
             first_big_flora_cell,
+            first_spray_cell,
             first_game_cell,
             first_game_layer,
             glossy_game_slots,

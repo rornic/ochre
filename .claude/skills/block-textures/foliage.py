@@ -86,8 +86,12 @@ class Canvas:
         self.rgb = Image.new("RGB", (N, N), (0, 0, 0))
         self.mask = Image.new("L", (N, N), 0)
         self.rgbd, self.maskd = ImageDraw.Draw(self.rgb), ImageDraw.Draw(self.mask)
+        self.narrow = 1.0  # strokes are drawn this much nearer the middle, so a wide plant's leaves end inside the canvas
+        self.cut = 0  # strokes the sides cut off straight, which a lone plant seen up close mustn't have
 
     def poly(self, pts, colour):
+        pts = [(256 + (x - 256) * self.narrow, y) for x, y in pts]
+        self.cut += any(x < 10 or x > SIZE - 11 or y < 10 for x, y in pts)
         # kept off the top and sides, which a clamped sprite lookup must find clear
         pts = [(min(max(x, 10), SIZE - 11) * SS, max(y, 10) * SS) for x, y in pts]
         self.rgbd.polygon(pts, fill=colour)
@@ -319,10 +323,11 @@ def branch(rng, cv, x, y, angle, length, width, depth, tips):
 
 def shrub(rng, cv):
     """A woody bush: thin stems fanning up from its foot and forking, with clumps of leaves along their upper parts and tips, gaps low down where the stems show."""
+    cv.narrow = 0.66
     tips = []
     for k in range(6):
         a = -np.pi / 2 + (k - 2.5) * 0.2 + rng.uniform(-0.08, 0.08)
-        branch(rng, cv, 256 + rng.uniform(-30, 30), 506, a, rng.uniform(170, 215), 5.0, 2, tips)
+        branch(rng, cv, 256 + rng.uniform(-30, 30), 506, a, rng.uniform(160, 200), 5.0, 2, tips)
     # back to front by depth into the bush, so nearer, lighter clumps lie over the darker ones behind
     clumps = []
     for x, y, angle, depth in tips:
@@ -338,6 +343,57 @@ def shrub(rng, cv):
         up = 1 - (y - 60) / 410  # lighter up the bush, as the sky lights its top
         tone = 70 + 70 * up + 46 * near + rng.uniform(-14, 14)
         leaf(cv, x, y, rng.uniform(30, 50), rng.uniform(12, 19), angle + rng.uniform(-1.2, 1.2), tone)
+
+
+def twig(rng, cv, x, y, angle, length, width, leaves, forks, jobs):
+    """A leafy twig from (x, y) along `angle`: a bowed stem with whole leaves growing off it in turn from side to side and one at its tip, and `forks` side twigs. Leaves go in `jobs`, to paint over the wood."""
+    bend = rng.uniform(-0.16, 0.16) * length
+    x1, y1 = x + np.cos(angle) * length, y + np.sin(angle) * length
+    tone = lambda f: tuple(int(c * f) for c in SHRUB_STEM)
+    stroke(cv, x, y, x1, y1, bend, width, width * 0.35, 0, 0, rgb=(tone(0.8), tone(1.1)))
+    for i in range(leaves):
+        t = 0.22 + 0.78 * i / max(leaves - 1, 1)
+        lx, ly = curve(x, y, x1, y1, bend, t)
+        side = -1 if i % 2 else 1
+        out = angle + (side * rng.uniform(0.65, 1.1) if i < leaves - 1 else rng.uniform(-0.2, 0.2))
+        jobs.append((lx, ly, out, rng.uniform(50, 70) * (1.05 - 0.3 * t), rng.uniform(0, 1)))
+    for k in range(forks):
+        t = 0.28 + 0.5 * (k + rng.uniform(0, 0.5)) / max(forks, 1)
+        fx, fy = curve(x, y, x1, y1, bend, t)
+        side = -1 if k % 2 else 1
+        twig(rng, cv, fx, fy, angle + side * rng.uniform(0.5, 0.85), length * rng.uniform(0.42, 0.6), width * 0.6, max(leaves - 3, 4), 0, jobs)
+
+
+def pointed_leaf(cv, x, y, angle, length, tone):
+    """A whole leaf on a short stalk: widest a third of the way up, pointed at its tip, one half in shade, a pale rib down it."""
+    ca, sa = np.cos(angle), np.sin(angle)
+    at = lambda f, w: (x + ca * length * f - sa * length * w, y + sa * length * f + ca * length * w)
+    edge = [(0.08, 0.0), (0.2, 0.13), (0.38, 0.21), (0.6, 0.17), (0.82, 0.07), (1.0, 0.0)]
+    grey = lambda v: (int(np.clip(v, 0, 255)),) * 3
+    cv.poly([at(f, w) for f, w in edge] + [at(0.08, 0)], grey(tone))
+    cv.poly([at(f, -w) for f, w in edge] + [at(0.08, 0)], grey(tone * 0.8))
+    stroke(cv, *at(0.0, 0), *at(0.85, 0), 0, 1.7, 0.7, tone * 1.15, tone * 1.2, steps=3)
+
+
+def spray_of(rng, cv, stems):
+    """A leafy branch held out from a bush's stem, its foot at the middle of the canvas's: `stems` are each (angle off upright, length, leaves, side twigs)."""
+    cv.narrow = 0.76
+    jobs = []
+    for angle, length, leaves, forks in stems:
+        twig(rng, cv, 256, 508, -np.pi / 2 + angle, length, 6.0, leaves, forks, jobs)
+    jobs.sort(key=lambda j: j[4])
+    for x, y, angle, length, near in jobs:
+        pointed_leaf(cv, x, y, angle, length * 1.35, 96 + 62 * near + 26 * (1 - y / SIZE) + rng.uniform(-10, 10))
+
+
+def spray(rng, cv):
+    """A long branch forking up its length."""
+    spray_of(rng, cv, [(0.0, 400, 11, 5), (0.42, 270, 8, 2), (-0.45, 250, 8, 2)])
+
+
+def spray_wide(rng, cv):
+    """Three branches fanning from one foot."""
+    spray_of(rng, cv, [(0.05, 330, 10, 4), (0.52, 290, 8, 3), (-0.5, 290, 8, 3)])
 
 
 HEATH_LEAF, HEATH_STEM, HEATH_FLOWER = (104, 56, 44), (69, 37, 29), (150, 81, 63)  # a deep reddish brown, muted as a tundra's scrub is
@@ -369,10 +425,10 @@ def heath(rng, cv):
         cv.ellipse(fx, fy, rng.uniform(7, 11), rng.uniform(7, 11), tuple(int(c * rng.uniform(0.85, 1.1)) for c in HEATH_FLOWER))
 
 
-DRAW = {"TallGrass": tall_grass, "Fern": fern, "Poppy": poppy, "Dandelion": dandelion, "ShortGrass": short_grass, "SeedGrass": seed_grass, "Shrub": shrub, "Heath": heath, "FeatherGrass": feather_grass, "SteppeFlower": steppe_flower}
-STEMMED = {"Poppy", "Dandelion", "SteppeFlower", "Shrub"}  # coloured heads over greyscale stems and leaves, which the climate tints
+DRAW = {"TallGrass": tall_grass, "Fern": fern, "Poppy": poppy, "Dandelion": dandelion, "ShortGrass": short_grass, "SeedGrass": seed_grass, "Shrub": shrub, "Heath": heath, "FeatherGrass": feather_grass, "SteppeFlower": steppe_flower, "Spray": spray, "SprayWide": spray_wide}
+STEMMED = {"Poppy", "Dandelion", "SteppeFlower", "Shrub", "Spray", "SprayWide"}  # coloured heads over greyscale stems and leaves, which the climate tints
 GREY = {"TallGrass": GRASS_MEAN, "Fern": FERN_MEAN, "ShortGrass": GRASS_MEAN, "SeedGrass": GRASS_MEAN, "FeatherGrass": FEATHER_MEAN}
-STEM_MEAN = {"Shrub": SHRUB_MEAN}  # a stemmed plant's grey parts levelled to this rather than the grass's
+STEM_MEAN = {"Shrub": SHRUB_MEAN, "Spray": SHRUB_MEAN, "SprayWide": SHRUB_MEAN}  # a stemmed plant's grey parts levelled to this rather than the grass's
 
 
 def file_name(tile):
@@ -389,6 +445,7 @@ def paint_noise(src):
 def flora(name, seed, paint):
     cv = Canvas()
     DRAW[name](np.random.default_rng(seed), cv)
+    assert name not in STEM_MEAN or cv.cut == 0, f"{name}: {cv.cut} strokes run off the canvas, which cuts them off straight"
     rgb, alpha = cv.finish(paint)
     if name in GREY:
         grey = rgb.mean(-1)

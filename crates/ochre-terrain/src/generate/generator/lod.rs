@@ -834,7 +834,7 @@ pub(super) fn far_boxes(tree: &Tree, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
             tint: tree.tint(),
             faces: BoxFaces::All,
             taper: 0.0,
-            shape: BoxShape::Card { facing: card.facing, shading: card.facing, ragged: false },
+            shape: BoxShape::Card { facing: card.facing, shading: card.facing },
         });
     }
     boxes
@@ -843,7 +843,7 @@ pub(super) fn far_boxes(tree: &Tree, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
 // needs feel check: a thicket's stems against a tree's bark, greyer and darker as young wood is
 const THICKET_STEM: Vec3 = Vec3::new(0.62, 0.56, 0.52);
 
-// A thicket's plant in a mesh with lowest block `base` and `cell`-block cells: its stems at full detail, and its leaf cards, fewer and wider as cells widen.
+// A thicket's plant in a mesh with lowest block `base` and `cell`-block cells: its stems at full detail, and its leafy branches, fewer and longer past it.
 pub(super) fn thicket_boxes(thicket: &Thicket, base: I64Vec3, cell: i64) -> Vec<TreeBox> {
     let mesh_at = |block: Vec3| (block - base.as_vec3()) / cell as f32 - 0.5;
     // stems thinner than a pixel past the chunks aren't drawn
@@ -861,18 +861,20 @@ pub(super) fn thicket_boxes(thicket: &Thicket, base: I64Vec3, cell: i64) -> Vec<
         })
         .collect::<Vec<_>>()
         .into_iter()
-        .chain(thicket.cards(cell as f32, 1.5 * cell as f32).into_iter()
-        .map(|card| {
-            let half = Vec3::splat(card.size / 2.0);
-            TreeBox {
-                min: mesh_at(card.centre - half),
-                max: mesh_at(card.centre + half),
-                block: BlockType::Leaves,
-                tint: thicket.tint * card.shade,
-                faces: BoxFaces::All,
-                taper: 0.0,
-                shape: BoxShape::Card { facing: card.facing, shading: card.shading, ragged: true },
-            }
+        .chain(thicket.sprays(cell as f32).into_iter().map(|spray| TreeBox {
+            min: mesh_at(spray.foot),
+            max: mesh_at(spray.foot),
+            block: BlockType::Leaves,
+            tint: thicket.tint * spray.shade,
+            faces: BoxFaces::All,
+            taper: 0.0,
+            shape: BoxShape::Spray {
+                along: spray.along / cell as f32,
+                across: spray.across / cell as f32,
+                shading: spray.shading,
+                wide: spray.wide,
+                segments: if cell == 1 { 2 } else { 1 },
+            },
         }))
         .collect()
 }

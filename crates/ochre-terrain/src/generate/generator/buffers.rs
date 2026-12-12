@@ -1,5 +1,5 @@
 use crate::chunk::CHUNK_SIZE;
-use crate::grass::{grass_in, Country, Place};
+use crate::grass::{grass_in, Country, Place, litter_in};
 use super::flora::drift_flower;
 use super::mesh::hash01;
 use crate::lod::FloraFade;
@@ -560,6 +560,9 @@ impl GrassTint {
         let grass = grass_in(self.seed, world.x as f64, world.z as f64, country, temperature, 0.5, 0.0);
         let tint = tint * Vec3::ONE.lerp(LONG_GROUND, smoothstep(LONG_WASH.0, LONG_WASH.1, grass.height) * keep);
         let block = world.round().as_ivec3();
+        // leaf by leaf between earth and fallen leaves, as the painting's leaves are the litter's
+        let litter = litter_in(self.seed, world.x as f64, world.z as f64, country) * LITTER * keep;
+        let tint = tint.lerp(LITTER_EARTH.lerp(LITTER_LEAVES, hash01(block, FLECK_SALT + 1)), litter);
         match drift_flower(self.seed, block.x as i64, block.z as i64, country) {
             Some((flower, thick)) => tint.lerp(flower_colour(flower), FLECK * thick * keep * hash01(block, FLECK_SALT)),
             None => tint,
@@ -581,6 +584,10 @@ impl GrassTint {
 const LONG_WASH: (f32, f32) = (0.5, 1.0);
 const LONG_GROUND: Vec3 = Vec3::new(0.86, 0.93, 0.8);
 const MEADOW_CELL: (f32, f32) = (4.0, 16.0);
+// needs feel check: earth and dead leaves over the grass's painting, and how far the ground goes to them under a thicket
+const LITTER_EARTH: Vec3 = Vec3::new(0.21, 0.165, 0.11);
+const LITTER_LEAVES: Vec3 = Vec3::new(0.36, 0.25, 0.14);
+const LITTER: f32 = 0.85;
 // needs feel check: how far a flower drift's ground goes to its flower's colour at the most, block by block
 const FLECK: f32 = 0.25;
 const FLECK_SALT: u32 = 0xF1EC_0001;

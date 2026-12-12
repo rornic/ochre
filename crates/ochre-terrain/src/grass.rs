@@ -130,7 +130,7 @@ pub(crate) fn grass_in(seed: u32, x: f64, z: f64, country: Country, temperature:
     };
     let density = match country {
         Country::Steppe => density * tussock(seed, x, z, hollow, wet),
-        Country::Forest => density * (GLOOM_LEAST + (1.0 - GLOOM_LEAST) * smoothstep(-0.2, 0.25, fbm(seed ^ GLOOM_SALT, x, z, GLOOM, 2) as f32)),
+        Country::Forest => density * (GLOOM_LEAST + (1.0 - GLOOM_LEAST) * smoothstep(-0.2, 0.25, fbm(seed ^ GLOOM_SALT, x, z, GLOOM, 2) as f32)) * (1.0 - LITTER_THINS * litter_in(seed, x, z, country)),
         _ => density,
     };
     let shortest = if matches!(country, Country::Heath | Country::Tundra) { SEDGE.0 } else { HEIGHT.0 };
@@ -173,6 +173,29 @@ pub fn tall_scrub_in(seed: u32, x: f64, z: f64, biome: Option<&str>) -> f32 {
         return 0.0;
     }
     smoothstep(TALL_FROM.0, TALL_FROM.1, fbm(seed ^ TALL_SALT, x, z, TALL_PATCH, 2) as f32)
+}
+
+// needs feel check: the tall patches' noise over which a forest's ground goes to litter, wider than the thickets so it blends out past them, and how far low scrub takes it there
+const LITTER_FROM: (f32, f32) = (0.1, 0.34);
+const LITTER_UNDER_SCRUB: f32 = 0.45;
+// How much of its grass a forest loses where its ground is all litter.
+const LITTER_THINS: f32 = 0.7;
+
+/// How far a forest's ground at (x, z) has gone to earth and dead leaves, 0..1: all the way under a thicket, partway under low scrub.
+pub fn litter_in(seed: u32, x: f64, z: f64, country: Country) -> f32 {
+    if country != Country::Forest {
+        return 0.0;
+    }
+    let under_tall = smoothstep(LITTER_FROM.0, LITTER_FROM.1, fbm(seed ^ TALL_SALT, x, z, TALL_PATCH, 2) as f32);
+    under_tall.max(LITTER_UNDER_SCRUB * scrub_in(seed, x, z, country))
+}
+
+const STATURE_PATCH: f64 = 45.0;
+const STATURE_SALT: u32 = 0x6CA2_9E78;
+
+/// How tall scrub and thickets at (x, z) grow against others of their kind, 0.7 to 1.15: patch by patch.
+pub(crate) fn scrub_stature(seed: u32, x: f64, z: f64) -> f32 {
+    0.7 + 0.45 * smoothstep(-0.3, 0.3, fbm(seed ^ STATURE_SALT, x, z, STATURE_PATCH, 2) as f32)
 }
 
 /// `grass_at` with the place read from `source`, for a game that has no chunk at hand, such as a server.
@@ -272,6 +295,12 @@ mod tests {
         let tall = (0..2000).filter(|&i| tall_scrub_in(7, i as f64 * 1.3, i as f64 * 0.7, Some("forest")) > 0.5).count();
         assert!(tall > 40 && tall < 700, "{tall} in tall patches");
         assert_eq!(0.0, tall_scrub_in(7, 3.0, 4.0, Some("grassland")));
+        // the ground under every thicket is litter, and none is outside the forest
+        for i in 0..2000 {
+            let (x, z) = (i as f64 * 1.3, i as f64 * 0.7);
+            assert!(litter_in(7, x, z, Country::Forest) >= tall_scrub_in(7, x, z, Some("forest")));
+            assert_eq!(0.0, litter_in(7, x, z, Country::Meadow));
+        }
     }
 
     #[test]
