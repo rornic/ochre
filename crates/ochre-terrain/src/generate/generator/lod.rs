@@ -865,9 +865,11 @@ pub(super) fn plant_boxes(plant: Plant, base: I64Vec3, cell: i64) -> Vec<TreeBox
         shape: BoxShape::Branch {
             along: branch.along / cell as f32,
             across: branch.across / cell as f32,
+            droop: branch.droop,
             shading: branch.shading,
             sprite: branch.sprite.tile(Face::Side),
-            segments: if cell == 1 { 2 } else { 1 },
+            // one that arches far needs more to show it as a curve
+            segments: if branch.droop > super::trees_mesh::ARCHED { 4 } else { 2 } / if cell == 1 { 1 } else { 2 },
         },
     });
     stems.chain(branches).collect()
@@ -878,7 +880,7 @@ fn node_plants(regions: &RegionStore, ground: &mut impl TreeGround, (min, max): 
     let (land, growth) = (regions.terrain(), regions.growth());
     let mut boxes = Vec::new();
     for at in growth.plants(land, min, max, cell) {
-        if ground.wet(at.x, at.y) || ground.rocky(at.x, at.y) {
+        if ground.wet(at.x, at.y) || !ground.holds_plants(at.x, at.y) {
             continue;
         }
         let foot = Vec3::new(at.x as f32 + 0.5, ground.height(at.x, at.y) as f32, at.y as f32 + 0.5);

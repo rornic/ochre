@@ -5,6 +5,7 @@ use super::region_store::{HeightSampler, SLOPE_SPAN};
 use crate::growth::{Growth, NoGrowth, Seedling, TreeShape};
 use ochre_base::biome::{BiomeId, Modifier, TreeScale};
 use ochre_base::block::BlockType;
+use ochre_base::relief::cliff_reach;
 use ochre_base::terrain_source::TerrainSource;
 use ochre_base::WATER_LEVEL;
 
@@ -42,6 +43,12 @@ pub trait TreeGround {
     /// Whether the ground at `x`, `z` is bare rock on top of a relief feature, where nothing grows.
     fn rocky(&mut self, _x: i64, _z: i64) -> bool {
         false
+    }
+
+    /// Whether grass, bushes and plants may stand at `x`, `z`: not on bare rock, or a slope steep enough to be cut into cliffs.
+    fn holds_plants(&mut self, x: i64, z: i64) -> bool {
+        let (gx, gz) = self.gradient(x, z);
+        !self.rocky(x, z) && cliff_reach(gx.abs() + gz.abs()) == 0.0
     }
 
     /// The water the ground at `x`, `z` is chosen by (`columns::shore_top`), so no tree stands on a bank's sand.
@@ -557,19 +564,22 @@ impl Tree {
         }
     }
 
+    // How far up the trunk its branches leave it, in blocks: near the top on an umbrella, and 60% up on a broadleaf.
+    fn fork(&self) -> f64 {
+        if self.kind == TreeKind::Umbrella {
+            self.crown.centre.y - self.crown.radius * self.crown.squash - 0.5
+        } else {
+            self.trunk as f64 * 0.6
+        }
+    }
+
     // Whether `offset` from the trunk's base is on a branch: a lobe on a broadleaf, a whorl of boughs per tier on a pine.
     fn in_branch(&self, offset: DVec3) -> bool {
         if self.kind == TreeKind::Pine {
             return self.in_bough(offset);
         }
-        // an umbrella's branches leave the trunk's top flat, turning up for the last block; a broadleaf's rise from 60% up
         let umbrella = self.kind == TreeKind::Umbrella;
-        let fork_y = if umbrella {
-            self.crown.centre.y - self.crown.radius * self.crown.squash - 0.5
-        } else {
-            self.trunk as f64 * 0.6
-        };
-        let fork = self.axis() + DVec3::Y * fork_y;
+        let fork = self.axis() + DVec3::Y * self.fork();
         // within a branch's radius, 0.6, of the segment `from`..`to`
         let near = |from: DVec3, to: DVec3| {
             let along = to - from;
@@ -580,8 +590,7 @@ impl Tree {
             if !umbrella {
                 return near(fork, lobe.centre);
             }
-            let end = lobe.centre.with_y(fork_y + 1.0);
-            let knee = end - (end - fork).with_y(0.0).normalize() - DVec3::Y;
+            let [knee, end] = umbrella_limb(fork, lobe.centre);
             near(fork, knee) || near(knee, end)
         })
     }
@@ -641,6 +650,16 @@ impl Tree {
 /// How far a trunk's top may lean from its foot, in blocks, which the drawn trunk keeps within.
 pub(crate) const MAX_LEAN: f32 = 0.5;
 
+// How far a broadleaf's limb sags at its middle, as a share of how far out it goes, and how near the drawn limb its logs' middles are, in blocks.
+const LIMB_SAG: f32 = 0.12;
+const LIMB_REACH: f32 = 1.5;
+
+// Where an umbrella's branch from `fork` to the lobe at `lobe` bends, and its end: flat off the trunk's top, then up for the last block.
+fn umbrella_limb(fork: DVec3, lobe: DVec3) -> [DVec3; 2] {
+    let end = lobe.with_y(fork.y + 1.0);
+    [end - (end - fork).with_y(0.0).normalize() - DVec3::Y, end]
+}
+
 /// What the mesher knows of the tree a voxel belongs to, found by which trunk is nearest across.
 #[derive(Debug, Clone, Copy)]
 pub struct TreeLook {
@@ -657,6 +676,11 @@ pub struct TreeLook {
     pub radius: f32,
     /// Whether it is a pine, whose crown is narrow tiers.
     pub pine: bool,
+    umbrella: bool,
+    /// Whether its branches are drawn, which a felled tree cut clean of them has none of.
+    pub limbs: bool,
+    // how far up the trunk a broadleaf's branches leave it, in cells
+    fork: f32,
     seed: u64,
     spread: f32,
     /// How far the top of the trunk leans from its foot, in cells.
@@ -705,10 +729,18 @@ impl TreeLook {
         Vec3::new(d.x, d.y / (ball.squash * ball.squash), d.z).normalize_or_zero()
     }
 
-    /// Reach in blocks from the trunk axis of the bough starting at the log at `coord`; pine whorls are at some heights.
-    pub fn boughs_from(&self, coord: IVec3) -> Vec<Vec3> {
-        if !self.pine {
+    /// The branches starting at the trunk's log at `coord`, each as the points it runs through in blocks from the trunk's axis there: a pine's whorls at some heights, and all of a broadleaf's where its trunk forks.
+    pub fn boughs_from(&self, coord: IVec3) -> Vec<Vec<Vec3>> {
+        if !self.limbs {
             return Vec::new();
+        }
+        if !self.pine {
+            let up = coord.y - libm::roundf(self.base.y) as i32;
+            if up != (libm::roundf(self.fork) as i32).clamp(0, self.height as i32 - 1) {
+                return Vec::new();
+            }
+            let from = Vec3::new(self.axis.x, coord.y as f32, self.axis.y);
+            return self.limbs().map(|limb| limb.map(|p| p - from).to_vec()).collect();
         }
         let trunk = self.height as i64;
         let up = coord.y as i64 - self.base.y as i64 - trunk / 4 - PINE_FIRST_WHORL as i64;
@@ -720,8 +752,32 @@ impl TreeLook {
             return Vec::new();
         }
         (0..PINE_BOUGHS)
-            .map(|j| bough_reach(self.seed, trunk, self.spread as f64, k, j).as_vec3())
+            .map(|j| vec![Vec3::ZERO, bough_reach(self.seed, trunk, self.spread as f64, k, j).as_vec3()])
             .collect()
+    }
+
+    // A broadleaf's branches, each from its trunk's fork through a bend to a lobe's heart, in cells from the origin.
+    fn limbs(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        let fork = Vec3::new(self.axis.x, self.base.y + self.fork, self.axis.y);
+        self.crown[1..].iter().filter(|lobe| lobe.radius > 0.0).map(move |lobe| {
+            if self.umbrella {
+                let [knee, end] = umbrella_limb(fork.as_dvec3(), lobe.centre.as_dvec3());
+                return [fork, knee.as_vec3(), end.as_vec3()];
+            }
+            // out before it turns up, as a limb grows to the light
+            let along = lobe.centre - fork;
+            [fork, fork + along * 0.5 - Vec3::Y * (LIMB_SAG * along.with_y(0.0).length()), lobe.centre]
+        })
+    }
+
+    /// Whether the log at `coord` is one of those filling in the line of a branch drawn from the trunk, see `boughs_from`.
+    pub fn in_bough(&self, coord: IVec3) -> bool {
+        let at = coord.as_vec3();
+        self.pine || self.limbs().any(|limb| limb.windows(2).any(|ends| {
+            let along = ends[1] - ends[0];
+            let t = ((at - ends[0]).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+            at.distance_squared(ends[0] + along * t) <= LIMB_REACH * LIMB_REACH
+        }))
     }
 
     /// Whether the log at `coord` is in the trunk's own column, not a branch.
@@ -758,6 +814,9 @@ impl TreeTints {
                         width: t.width() as f32 / cells,
                         radius: t.trunk_radius() / cells,
                         pine: t.kind == TreeKind::Pine,
+                        umbrella: t.kind == TreeKind::Umbrella,
+                        limbs: true,
+                        fork: t.fork() as f32 / cells,
                         seed: t.seed,
                         spread: t.spread as f32,
                         lean: t.lean() / cells,

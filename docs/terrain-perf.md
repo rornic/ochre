@@ -1190,3 +1190,9 @@ Two loose grounds (grass, sand, dirt, the steppe's) now run into each other over
 | carpet vertices | 2,040,184 | the same |
 
 The 3% is the blend, worked out only in chunks holding more than one loose ground, and kept for the look. Fewer vertices, as trunk prisms under 0.15 blocks thick have four sides and not eight.
+
+## Branches as limbs (2026-12-12)
+
+Each branch of a broadleaf, slender or umbrella tree is one tapering limb from its trunk's fork, where its logs were joined to all their neighbours. `bench` with no `Growth` set: chunk vertices 116,142 to 112,786 (-2.9%), mesh chunks 827 ms against 830 ms, LOD total 85,081 and carpets 2,040,184 vertices, both the same.
+
+A group's bounds reach 11 blocks past its chunks, from 2, as a giant's limbs reach 10.6 from the trunk whose chunk draws them, and were culled in view. What that costs in groups drawn off screen hasn't been measured.
