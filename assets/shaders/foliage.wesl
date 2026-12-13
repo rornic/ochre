@@ -58,6 +58,8 @@ fn is_branch(vertex_alpha: f32) -> bool {
 
 // needs feel check: a branch turned this nearly edge-on to the view (its slimness, the cosine it faces it by) thins away over this span, as it would smear into a streak
 const BRANCH_EDGE: vec2<f32> = vec2<f32>(0.06, 0.2);
+// But one this long, in blocks, is a single great leaf, which reads well edge-on and shows holes where it thins.
+const GREAT_LEAF: vec2<f32> = vec2<f32>(2.0, 3.0);
 
 // And one this near the eye, in blocks, thins away, as a leaf there would hide half the view.
 const BRANCH_NEAR: vec2<f32> = vec2<f32>(0.35, 0.9);
@@ -67,7 +69,8 @@ fn given_up(vertex_alpha: f32, world: vec3<f32>, uv: vec2<f32>, threshold: f32) 
     let across = dpdx(uv);
     let down = dpdy(uv);
     let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
-    let kept = smoothstep(BRANCH_EDGE.x, BRANCH_EDGE.y, facing) * smoothstep(BRANCH_NEAR.x, BRANCH_NEAR.y, distance(world, eye()));
+    let great = smoothstep(GREAT_LEAF.x, GREAT_LEAF.y, flora_height(vertex_alpha));
+    let kept = max(great, smoothstep(BRANCH_EDGE.x, BRANCH_EDGE.y, facing)) * smoothstep(BRANCH_NEAR.x, BRANCH_NEAR.y, distance(world, eye()));
     return is_branch(vertex_alpha) && kept <= threshold;
 }
 
