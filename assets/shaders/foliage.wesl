@@ -154,16 +154,40 @@ const TRODDEN_PALE_ROOT: f32 = 0.2;
 const TRODDEN_BLOCKS: f32 = 128.0;
 // How far from the camera, across, the field fades out over, so the ground wrapped in at its edge never shows.
 const TRODDEN_FADE: vec2<f32> = vec2<f32>(48.0, 60.0);
+// The far field (`trodden::FarTrodden`), the same over coarser texels, which takes over where the near one fades.
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var far_trodden_field: texture_2d<f32>;
+const FAR_TRODDEN_BLOCKS: f32 = 1024.0;
+const FAR_TRODDEN_FADE: vec2<f32> = vec2<f32>(430.0, 500.0);
+// How far ground and carpet pale there at full press: more than near, where the flattened blades show it too.
+const FAR_TRODDEN_PALE: f32 = 0.85;
+// The straw it pales to, if lighter than its own tint, so untinted rock stays as it is.
+const FAR_TRODDEN_STRAW: vec3<f32> = vec3<f32>(1.0, 0.9, 0.62);
+
+// The far field's texel at `world`, its strength faded in where the near one's fades out.
+fn far_trodden(world: vec3<f32>) -> vec4<f32> {
+    let texel = textureSampleLevel(far_trodden_field, trodden_sampler, world.xz / FAR_TRODDEN_BLOCKS, 0.0);
+    let across = max(abs(world.x - eye().x), abs(world.z - eye().z));
+    let seen = smoothstep(TRODDEN_FADE.x, TRODDEN_FADE.y, across) * (1.0 - smoothstep(FAR_TRODDEN_FADE.x, FAR_TRODDEN_FADE.y, across));
+    return vec4<f32>(texel.r * seen, texel.gba);
+}
+
+// `tint` as the far field pales it at `world`.
+fn far_trodden_tint(tint: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    return mix(tint, max(tint, FAR_TRODDEN_STRAW), far_trodden(world).r * FAR_TRODDEN_PALE);
+}
 
 // How far, 0..1, and which way (x, z) the carpet at `world` is trodden: zero for anything but a carpet clump.
 fn trodden(world: vec3<f32>, vertex_alpha: f32, uv: vec2<f32>) -> vec3<f32> {
     if !is_carpet(vertex_alpha, uv) || fades_in(uv) {
         return vec3<f32>(0.0);
     }
-    let texel = textureSampleLevel(trodden_field, trodden_sampler, world.xz / TRODDEN_BLOCKS, 0.0);
+    var texel = textureSampleLevel(trodden_field, trodden_sampler, world.xz / TRODDEN_BLOCKS, 0.0);
     let across = max(abs(world.x - eye().x), abs(world.z - eye().z));
+    texel.r *= 1.0 - smoothstep(TRODDEN_FADE.x, TRODDEN_FADE.y, across);
+    let far = far_trodden(world);
+    texel = select(texel, far, far.r > texel.r);
     let lean = texel.gb * 2.0 - 1.0;
-    let strength = texel.r * (1.0 - smoothstep(TRODDEN_FADE.x, TRODDEN_FADE.y, across)) * smoothstep(0.0, 0.1, length(lean));
+    let strength = texel.r * smoothstep(0.0, 0.1, length(lean));
     return vec3<f32>(strength, lean / max(length(lean), 0.0001));
 }
 

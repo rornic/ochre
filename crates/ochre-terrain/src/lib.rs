@@ -84,6 +84,7 @@ impl Plugin for TerrainPlugin {
             .init_resource::<carpet::CarpetClearings>()
             .init_resource::<carpet::Presses>()
             .init_resource::<trodden::TroddenField>()
+            .init_resource::<trodden::FarTrodden>()
             .add_systems(Startup, setup_terrain)
             .add_systems(
                 Update,
@@ -139,8 +140,9 @@ impl Plugin for TerrainRenderPlugin {
         // before `setup_terrain` builds the materials from them
         .init_resource::<Curvature>()
         .init_resource::<trodden::TroddenField>()
-        .add_systems(PreStartup, (load_textures, trodden::make_texture))
-        .add_systems(PostUpdate, trodden::upload_field)
+        .init_resource::<trodden::FarTrodden>()
+        .add_systems(PreStartup, (load_textures, trodden::make_textures))
+        .add_systems(PostUpdate, trodden::upload_fields)
         .add_systems(Startup, blank_clouds.before(setup_terrain));
         // the terrain's meshes share a few big buffers, see `RendererSettings::mesh_slab_mb`
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
@@ -208,7 +210,7 @@ struct ShaderSources<'w> {
     textures: Option<Res<'w, TerrainTextures>>,
     clouds: Option<Res<'w, CloudLayer>>,
     curvature: Option<Res<'w, Curvature>>,
-    trodden: Option<Res<'w, trodden::TroddenTexture>>,
+    trodden: Option<Res<'w, trodden::TroddenTextures>>,
 }
 
 /// Builds the materials and loaders `TerrainPlugin` runs on; shaders get blanks for left-out clouds or curvature.
@@ -225,7 +227,8 @@ fn setup_terrain(
         materials: sources.textures.as_ref().map(|t| t.materials.clone()),
         clouds: sources.clouds.map(|c| c.clone()).unwrap_or_default(),
         curvature: sources.curvature.map(|c| c.buffer.clone()).unwrap_or_default(),
-        trodden: sources.trodden.map(|t| t.0.clone()).unwrap_or_default(),
+        trodden: sources.trodden.as_ref().map(|t| t.near.clone()).unwrap_or_default(),
+        far_trodden: sources.trodden.map(|t| t.far.clone()).unwrap_or_default(),
         wind: bevy::math::Vec2::from(world.region_store.terrain().prevailing_wind()),
     };
     let materials = TerrainMaterials::new(*debug, renderer.material_period(), layout.flora_fade(), &inputs, &mut assets);
