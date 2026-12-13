@@ -106,16 +106,16 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     coarse = vertex.uv_b.y > 0.5;
 }
     // painted faces carry their plane coordinates in uv, see `material_uv`
-    var uv = card_uv(vertex.uv);
+    var uv = card_uv(vertex.color.a, vertex.uv);
     // sculpted ground keeps its mark, and projects three ways in the fragment shader
     if !coarse && material_layer(vertex.color.a) >= 0 && vertex.uv.x > -512.0 {
         uv = material_uv(vertex.position, world_from_local[3].xyz, vertex.normal, vertex.uv);
     }
-    let press = trodden(out.world_position.xyz, vertex.uv);
+    let press = trodden(out.world_position.xyz, vertex.color.a, vertex.uv);
     let swaying = swayed(out.world_position.xyz, vertex.color.a, vertex.uv, coarse, view_bindings::globals.time, press);
     // bent where it's drawn, so shadows and fog are looked up where it's seen
     out.world_position = vec4<f32>(curved(swaying), 1.0);
-    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(card_uv(vertex.uv).y, 0.0, 1.0)), vertex.color.a);
+    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(card_uv(vertex.color.a, vertex.uv).y, 0.0, 1.0)), vertex.color.a);
     out.position = position_world_to_clip(out.world_position.xyz);
     // a mesh fading out sits a little farther than it is, so what replaces it wins where they coincide
     out.position.z *= 1.0 - material_fade.z;

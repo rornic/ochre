@@ -5,7 +5,7 @@ const WATER_CALM_REACH: i32 = 5;
 use crate::chunk::{neighbor_26_index, ChunkData, CELLS, CHUNK_SIZE};
 use crate::flow::surface;
 use crate::generate::region_store::RegionStore;
-use crate::generate::trees::TreeLook;
+use crate::generate::trees::{TreeGround, TreeLook};
 use bevy::math::IVec3;
 use bevy::math::{Vec2, Vec3};
 use bevy::platform::collections::HashMap;
@@ -21,7 +21,8 @@ fn ground_at(regions: &RegionStore, x: f64, z: f64) -> Option<Tile> {
     if terrain.steppe(x, z) {
         return Some(Tile::SteppeTop);
     }
-    regions.growth().ground(terrain, x, z).map(|block| block.tile(Face::Top))
+    // what falls from plants lies only where they can stand
+    regions.growth().ground(terrain, x, z).filter(|_| regions.sampler().holds_plants(x.floor() as i64, z.floor() as i64)).map(|block| block.tile(Face::Top))
 }
 
 pub(super) trait BlockSource {
@@ -163,8 +164,8 @@ pub(super) enum BoxShape {
     Trunk { lean: Vec2, radius: f32 },
     // a leaf card as wide as the box, facing `facing` and lit as if facing `shading`
     Card { facing: Vec3, shading: Vec3 },
-    // a painted branch from the box's middle, running `along` with its edges `across` (in mesh units), lit as if facing `shading`, bending in `segments`
-    Branch { along: Vec3, across: Vec3, shading: Vec3, sprite: Tile, segments: u32 },
+    // a painted branch from the box's middle, running `along` with its edges `across` (in mesh units), its tip drooping by `droop` of its length, lit as if facing `shading`, bending in `segments`
+    Branch { along: Vec3, across: Vec3, droop: f32, shading: Vec3, sprite: Tile, segments: u32 },
 }
 
 // Which of a tree box's faces can be seen.

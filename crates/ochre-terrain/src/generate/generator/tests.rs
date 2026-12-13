@@ -579,7 +579,6 @@ fn mesh_lod(lod: &LodBlocks) -> Mesh {
     ));
     let tint = GrassTint::over(
         &*ochre_world::worldmap::test_terrain(3),
-        &crate::growth::NoGrowth,
         Vec3::ZERO,
         lod.cell as f32,
     );
@@ -687,7 +686,7 @@ fn test_only_full_detail_grass_below_the_top_layer_is_dirt() {
 fn test_grass_tint_matches_along_shared_edges() {
     let noise = ochre_world::worldmap::test_terrain(3);
     let chunk_tint =
-        |x: i64, z: i64| GrassTint::over(&*noise, &crate::growth::NoGrowth, Vec3::new(x as f32, 0.0, z as f32) * 16.0, 1.0);
+        |x: i64, z: i64| GrassTint::over(&*noise, Vec3::new(x as f32, 0.0, z as f32) * 16.0, 1.0);
     let (here, east, south) = (chunk_tint(5, 5), chunk_tint(6, 5), chunk_tint(5, 6));
     for step in 0..=16 {
         let along = step as f32 - 0.5;
@@ -700,7 +699,7 @@ fn test_grass_tint_matches_along_shared_edges() {
     }
 
     // a LOD node four chunks across, its local units 4 blocks wide, starting at chunk (4, 4)
-    let node = GrassTint::over(&*noise, &crate::growth::NoGrowth, Vec3::new(64.0, 0.0, 64.0) + Vec3::splat(1.5), 4.0);
+    let node = GrassTint::over(&*noise, Vec3::new(64.0, 0.0, 64.0) + Vec3::splat(1.5), 4.0);
     assert!(node
         .at(Vec3::splat(-0.5))
         .abs_diff_eq(chunk_tint(4, 4).at(Vec3::splat(-0.5)), 1e-5));
@@ -713,13 +712,13 @@ fn test_grass_tint_matches_along_shared_edges() {
 fn handover_tint_gap(seed: u32, node_corner: Vec3, scale: f32) -> f32 {
     let noise = ochre_world::worldmap::test_terrain(seed);
     // the node's local origin is half a cell back from its first block, as `GrassTint::new` takes it
-    let node = GrassTint::over(&*noise, &crate::growth::NoGrowth, node_corner + Vec3::splat(0.5 * scale), scale);
+    let node = GrassTint::over(&*noise, node_corner + Vec3::splat(0.5 * scale), scale);
     let mut gap = 0.0f32;
     let chunks = (16.0 * scale / 16.0) as i64;
     for cz in 0..chunks {
         for cx in 0..chunks {
             let corner = node_corner + Vec3::new(cx as f32, 0.0, cz as f32) * 16.0;
-            let chunk = GrassTint::over(&*noise, &crate::growth::NoGrowth, corner, 1.0);
+            let chunk = GrassTint::over(&*noise, corner, 1.0);
             for (dx, dz) in [(2.0, 2.0), (8.0, 8.0), (13.0, 5.0), (5.0, 13.0)] {
                 let world = corner + Vec3::new(dx, 0.0, dz);
                 let in_node = node.at((world - node_corner) / scale - Vec3::splat(0.5));
@@ -971,7 +970,7 @@ fn test_skirt_walls_are_lit_like_the_open_ground_they_hang_from() {
     // flat ground under open sky, cells a block across, and the cells beyond it solid
     let lod = flat_lod(8);
     let noise = ochre_world::worldmap::test_terrain(1);
-    let tint = super::buffers::GrassTint::over(&*noise, &crate::growth::NoGrowth, Vec3::ZERO, 1.0);
+    let tint = super::buffers::GrassTint::over(&*noise, Vec3::ZERO, 1.0);
     let opacity = lod.cells.iter().map(BlockType::light_opacity).collect();
     let light = std::cell::LazyCell::new(|| {
         crate::generate::light::SkyLight::new(
@@ -3508,12 +3507,36 @@ fn a_pines_boughs_are_straight_prisms_from_its_trunk_to_their_tips() {
     let at = mesh_positions(&meshes.opaque);
     let off = super::trees_mesh::trunk_offset(&look, voxel.y as f32);
     let start = Vec3::new(8.0 + off.x, voxel.y as f32, 8.0 + off.y);
-    for along in boughs {
-        let tip = start + along;
+    for points in boughs {
+        let tip = start + *points.last().unwrap();
         assert!(
             at.iter().any(|p| p.distance(tip) < 0.2),
             "no bough ends at {tip}"
         );
+    }
+}
+
+#[test]
+fn every_branch_is_one_limb_from_where_its_trunk_forks_and_no_lattice_of_its_logs() {
+    use crate::generate::trees::{Tree, TreeKind, TreeTints};
+    // tall and narrow, whose limbs rise so steeply that their logs crowd the trunk, and low and wide
+    for (kind, trunk, spread, squash) in [(TreeKind::Slender, 30, 3.0, 0.85), (TreeKind::Broadleaf, 6, 7.0, 0.7), (TreeKind::Broadleaf, 19, 4.0, 0.7), (TreeKind::Umbrella, 14, 8.0, 0.3), (TreeKind::Umbrella, 30, 13.0 / 1.35, 0.3)] {
+        for seed in 0..20 {
+            let tree = Tree::new(kind, I64Vec3::new(8, 4, 8), trunk, spread, squash, seed);
+            let look = TreeTints::new([&tree], I64Vec3::ZERO, 1).look_at(IVec3::ZERO).unwrap();
+            let mut logs = Vec::new();
+            tree.plant(I64Vec3::ZERO, 1, (IVec3::MIN, IVec3::MAX), |c, b| if b == BlockType::Log { logs.push(c) });
+            assert!(logs.iter().filter(|&&c| !look.in_trunk(c)).all(|&c| look.in_bough(c)), "a log of a {kind:?} {trunk} tall is drawn off its limbs");
+            let limbs: usize = logs.iter().filter(|&&c| look.in_trunk(c)).map(|&c| look.boughs_from(c).len()).sum();
+            assert!((3..=5).contains(&limbs), "{limbs} limbs on a {kind:?} {trunk} tall");
+            let reach = logs.iter().flat_map(|&c| look.boughs_from(c)).flatten().map(|p| p.abs().max_element()).fold(0.0, f32::max);
+            assert!(reach <= crate::group::GROUP_OVERHANG, "a limb reaches {reach} blocks from its trunk, past what its group is culled by");
+        }
+        let store = RegionStore::new(ochre_world::worldmap::test_terrain(5));
+        let tree = Tree::new(kind, I64Vec3::new(8, 4, 8), trunk, spread, squash, 1);
+        let wood = |keep_limbs: bool| super::plant::tree_mesh(&store, &tree, |at, b| b == BlockType::Log && (keep_limbs || (at.x == 8 && at.z == 8))).count_vertices();
+        // eight sides a length and two lengths a limb, and an end to each
+        assert!((3 * 76..=5 * 76).contains(&(wood(true) - wood(false))), "{} vertices of limbs on a {kind:?}", wood(true) - wood(false));
     }
 }
 
@@ -4449,8 +4472,8 @@ impl crate::growth::Growth for Planted {
     }
 
     fn plant(&self, _: &dyn TerrainSource, foot: Vec3, _: i64) -> crate::growth::Plant {
-        let stem = crate::growth::Stem { foot, lean: Vec2::new(0.4, 0.0), height: 3.0, radius: 0.05, tint: Vec3::ONE };
-        let branch = crate::growth::Branch { foot: foot + Vec3::Y * 2.0, along: Vec3::X, across: Vec3::Z * 0.5, shading: Vec3::Y, tint: Vec3::ONE, sprite: PLANTED };
+        let stem = crate::growth::Stem { foot, lean: Vec2::new(0.4, 0.0), height: 3.0, radius: 0.05, tint: Vec3::new(0.25, 1.0, 0.25) };
+        let branch = crate::growth::Branch { foot: foot + Vec3::Y * 2.0, along: Vec3::X, across: Vec3::Z * 0.5, droop: 0.12, shading: Vec3::Y, tint: Vec3::ONE, sprite: PLANTED };
         crate::growth::Plant { stems: vec![stem], branches: vec![branch] }
     }
 
@@ -4465,6 +4488,29 @@ impl crate::growth::Growth for Planted {
     fn tree(&self, tree: crate::growth::Seedling) -> Option<crate::growth::TreeShape> {
         Some(crate::growth::TreeShape { kind: tree.kind, trunk: 9, spread: 3.0, squash: 0.5, radius: 0.4, width: 2 })
     }
+}
+
+#[test]
+fn a_games_ground_is_painted_only_where_its_plants_can_stand() {
+    use crate::generate::trees::TreeGround;
+    let regions = RegionStore::new(ochre_world::worldmap::test_terrain(5));
+    regions.set_growth(Arc::new(Planted));
+    let at = forest_at(5);
+    let chunk = ChunkData::default();
+    let (mut painted, mut bare) = (0, 0);
+    for x in (-400..400).step_by(16) {
+        for z in (-400..400).step_by(16) {
+            let origin = I64Vec2::new(at.x + x, at.y + z);
+            let source = ChunkNeighbourhood::new(&chunk, &no_neighbors()).with_water(&regions, IVec3::new(origin.x as i32, 0, origin.y as i32));
+            if regions.terrain().steppe(origin.x as f64 - 0.5, origin.y as f64 + 0.5) {
+                continue;
+            }
+            let holds = regions.sampler().holds_plants(origin.x - 1, origin.y);
+            assert_eq!(holds, source.ground(-1, 0) == Some(PAVED.tile(Face::Top)), "column {origin}");
+            if holds { painted += 1 } else { bare += 1 }
+        }
+    }
+    assert!(painted > 0 && bare > 0, "{painted} painted, {bare} on cliffs");
 }
 
 #[test]
@@ -4492,6 +4538,8 @@ fn what_a_game_grows_is_drawn_near_and_far_and_shapes_the_trees() {
         };
         let of = |block: BlockType, face: Face| move |alpha: f32| (alpha - block.tile(face).atlas_cell()).abs() < 0.5;
         let stem = |alpha: f32| (alpha - Tile::LogBark.atlas_cell() - super::trees_mesh::STEM_MARK).abs() < 0.01;
+        let Some(VertexAttributeValues::Float32x4(colours)) = near.opaque.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("no colours") };
+        assert!(colours.iter().filter(|c| stem(c[3])).all(|c| c[1] > 3.0 * c[0]), "a stem takes its own tint");
         let trees = crate::generate::trees::trees_near(regions.terrain(), &mut regions.sampler(), at - 500, at + 500);
         let shapes = trees.iter().filter(|t| t.trunk == 9 && t.width() == 2 && t.trunk_radius() == 0.4).count();
         let bushes = super::carpet::carpet_mesh(carpet, &regions, &[]).map_or(0, |m| count(&m, &of(BlockType::Shrub, Face::Side)));

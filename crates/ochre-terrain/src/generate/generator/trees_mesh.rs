@@ -81,6 +81,21 @@ fn ring(centre: Vec3, axis: Vec3, radius: f32) -> [Vec3; SIDES] {
     })
 }
 
+// A ring of corners at each of a limb's `points`, mitred where it bends, so the segments either side meet on one ring and no gap opens.
+fn limb_rings(points: &[Vec3], radius: impl Fn(usize) -> f32) -> Vec<[Vec3; SIDES]> {
+    let ways: Vec<Vec3> = points.windows(2).map(|p| (p[1] - p[0]).normalize()).collect();
+    let mut round = ring(Vec3::ZERO, ways[0], 1.0);
+    (0..points.len())
+        .map(|k| {
+            let into = ways[k.saturating_sub(1)];
+            let plane = (into + ways[k.min(ways.len() - 1)]).normalize();
+            // slid along the segment that ends here, so its sides stay straight
+            round = round.map(|corner| corner - into * (corner.dot(plane) / into.dot(plane)));
+            round.map(|corner| points[k] + corner * radius(k))
+        })
+        .collect()
+}
+
 // `corners` round `centre`, each pushed in or out by its own share of `ROUGH`, the same for every chunk that draws them from `key`.
 fn roughened(corners: [Vec3; SIDES], centre: Vec3, key: IVec3) -> [Vec3; SIDES] {
     std::array::from_fn(|k| centre + (corners[k] - centre) * (1.0 + ROUGH * (2.0 * hash01(key, 211 + k as u32) - 1.0)))
@@ -360,23 +375,33 @@ struct FarRing {
     radius: Vec2,
 }
 
-// How far a branch's tip droops and how dark its foot is, against its length and its tip.
-const BRANCH_DROOP: f32 = 0.12;
+// A branch whose tip droops by more than this share of its length is drawn in more segments.
+pub(super) const ARCHED: f32 = 0.2;
+// How dark a branch's foot is against its tip.
 const BRANCH_FOOT: f32 = 0.7;
 
 // A painted branch from `foot`, its sprite's foot there and its tip at the end of `along`, so `foliage.wesl` swings it about its root.
 #[allow(clippy::too_many_arguments)]
-fn branch(buffers: &mut MeshBuffers, foot: Vec3, (along, across, shading): (Vec3, Vec3, Vec3), (sprite, segments): (Tile, u32), tint: Vec3, cell: f32, light: f32) {
+fn branch(buffers: &mut MeshBuffers, foot: Vec3, (along, across, shading): (Vec3, Vec3, Vec3), droop: f32, (sprite, segments): (Tile, u32), tint: Vec3, cell: f32, light: f32) {
     let length = along.length();
     let alpha = sprite.atlas_cell() + flora_height_code(length * cell);
+    // a wide arched one has a line of vertices down its painted rib, which would zigzag across its triangles as its two edges sway apart
+    let strips = if droop > ARCHED { 2 } else { 1 };
     let mut vertices = Vec::new();
     for k in 0..=segments {
         let t = k as f32 / segments as f32;
-        let at = foot + along * t - Vec3::Y * (BRANCH_DROOP * length * t * t);
+        let at = foot + along * t - Vec3::Y * (droop * length * t * t);
         let colour = (tint * between((BRANCH_FOOT, 1.0), t)).extend(alpha).to_array();
-        vertices.extend([(at - across, shading, [0.0, 1.0 - t], colour), (at + across, shading, [1.0, 1.0 - t], colour)]);
+        vertices.extend((0..=strips).map(|i| {
+            let u = i as f32 / strips as f32;
+            (at + across * (2.0 * u - 1.0), shading, [u, 1.0 - t], colour)
+        }));
     }
-    let triangles: Vec<[u32; 3]> = (0..segments).flat_map(|k| [[2 * k, 2 * k + 2, 2 * k + 1], [2 * k + 1, 2 * k + 2, 2 * k + 3]]).collect();
+    let row = strips + 1;
+    let triangles: Vec<[u32; 3]> = (0..segments)
+        .flat_map(|k| (0..strips).map(move |i| k * row + i))
+        .flat_map(|a| [[a, a + row, a + 1], [a + 1, a + row, a + row + 1]])
+        .collect();
     buffers.push_double_sided_mesh(&vertices, light, &triangles);
 }
 
@@ -384,8 +409,8 @@ fn branch(buffers: &mut MeshBuffers, foot: Vec3, (along, across, shading): (Vec3
 pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec3, cell: f32, light: f32) {
     let (min, max) = (tree_box.min, tree_box.max);
     let (centre, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    if let BoxShape::Branch { along, across, shading, sprite, segments } = tree_box.shape {
-        branch(buffers, centre, (along, across, shading), (sprite, segments), tint, cell, light);
+    if let BoxShape::Branch { along, across, droop, shading, sprite, segments } = tree_box.shape {
+        branch(buffers, centre, (along, across, shading), droop, (sprite, segments), tint, cell, light);
         return;
     }
     if let BoxShape::Card { facing, shading } = tree_box.shape {
@@ -534,29 +559,34 @@ pub(super) fn mesh_trees<S: BlockSource>(
                 },
                 lit,
             );
-            // a pine's boughs start in its trunk, each a straight prism out to its tip, however the voxels step
+            // branches start in the trunk, each a tapering limb out to its tip, however the voxels step
             let thin = (look.radius * BRANCH).max(BRANCH_MIN);
-            for along in look.boughs_from(coord) {
-                let start = at(centre.y);
-                let axis = along.normalize();
-                drawing.segment(
-                    &Segment {
-                        from: ring(start, axis, thin),
-                        to: ring(start + along, axis, thin * 0.5),
-                        axis,
-                        radius: thin,
-                        phase: 0.0,
-                        caps: [false, true],
-                        tree,
-                        cell: coord + grass_tint.origin + along.as_ivec3(),
-                    },
-                    lit,
-                );
+            let start = at(centre.y);
+            for points in look.boughs_from(coord) {
+                let last = points.len() - 2;
+                let radius = |k: usize| thin * (1.0 - 0.5 * k as f32 / (last + 1) as f32);
+                let rings = limb_rings(&points, radius);
+                for (k, ends) in points.windows(2).enumerate() {
+                    let axis = (ends[1] - ends[0]).normalize();
+                    drawing.segment(
+                        &Segment {
+                            from: rings[k].map(|corner| start + corner),
+                            to: rings[k + 1].map(|corner| start + corner),
+                            axis,
+                            radius: radius(k),
+                            phase: 0.0,
+                            caps: [false, k == last],
+                            tree,
+                            cell: coord + grass_tint.origin + ends[1].as_ivec3(),
+                        },
+                        lit,
+                    );
+                }
             }
             continue;
         }
-        // a pine's boughs are drawn from its trunk, not from the logs that fill in their line
-        if faces.tree_look(coord).is_some_and(|look| look.pine) {
+        // branches are drawn from the trunk, not from the logs that fill in their line
+        if faces.tree_look(coord).is_some_and(|look| look.in_bough(coord)) {
             continue;
         }
         // any other log reaches toward each log round it, diagonals too, so a branch that steps across the grid joins up
@@ -668,6 +698,21 @@ mod tests {
         let low = buffers.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
         assert_eq!(low, -STEM_ROOT);
         assert!(buffers.vertices.iter().filter(|v| v.position[1] <= 0.0).all(|v| (v.position[0] - 0.1).abs() < 0.2), "its root stands straight under its foot");
+    }
+
+    #[test]
+    fn a_bent_limbs_segments_meet_on_one_ring_as_thick_as_its_straight_parts() {
+        let points = [Vec3::ZERO, Vec3::new(1.0, 2.0, 0.3), Vec3::new(3.0, 2.5, -1.0)];
+        let rings = limb_rings(&points, |_| 0.2);
+        assert_eq!(rings.len(), points.len());
+        for (k, ends) in points.windows(2).enumerate() {
+            let way = (ends[1] - ends[0]).normalize();
+            for (from, to) in rings[k].iter().zip(rings[k + 1]) {
+                // each side runs along its segment, the limb's radius off its middle line
+                assert!((to - from).normalize().dot(way) > 0.9999, "a side twists along segment {k}");
+                assert!(((from - ends[0]).reject_from(way).length() - 0.2).abs() < 1e-4);
+            }
+        }
     }
 
     #[test]

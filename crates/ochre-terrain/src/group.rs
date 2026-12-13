@@ -51,8 +51,8 @@ pub struct GroupedChunk;
 #[derive(Component)]
 pub(crate) struct SolidTerrain;
 
-/// How far past its chunks a group's meshes reach, in blocks: shrub planes (1.8 from block middle), tree leaf cards.
-pub(crate) const GROUP_OVERHANG: f32 = 2.0;
+/// How far past its chunks a group's meshes reach, in blocks: the limbs of the widest tree, drawn by its trunk's chunk, and a game's plants on stems.
+pub(crate) const GROUP_OVERHANG: f32 = 11.0;
 
 pub(crate) fn group_aabb() -> Aabb {
     let width = (2 * CHUNK_SIZE) as f32;

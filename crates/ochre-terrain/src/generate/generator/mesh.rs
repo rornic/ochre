@@ -395,7 +395,7 @@ pub(super) fn mesh_blocks_with(
         let tint = if tree_box.block.lod_tile().tinted() {
             grass_tint.at(centre) * tree_box.tint
         } else {
-            Vec3::ONE
+            tree_box.tint
         };
         if tree_box.shape != BoxShape::Cuboid {
             far_shape(&mut opaque, tree_box, tint, cell_size as f32, BOX_LIGHT);

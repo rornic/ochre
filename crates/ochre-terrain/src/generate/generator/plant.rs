@@ -12,7 +12,6 @@ use super::source::{BlockSource, TreeFaces};
 use super::trees_mesh::mesh_trees;
 use crate::generate::light::SkyLight;
 use crate::generate::region_store::RegionStore;
-use crate::growth::NoGrowth;
 use crate::generate::trees::{Tree, TreeLook, TreeTints};
 
 /// The vertex tint the mesher gives a plant of `block` standing at (x, z): the climate's, and 1 where the plant keeps its own colour.
@@ -20,7 +19,7 @@ pub fn plant_tint(terrain: &dyn TerrainSource, block: BlockType, x: f64, z: f64)
     if !block.tile(Face::Side).tinted() && !block.tile(Face::Side).stem_tinted() {
         return Vec3::ONE;
     }
-    GrassTint::over(terrain, &NoGrowth, Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5), 1.0).cold_at(Vec3::ZERO)
+    GrassTint::over(terrain, Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5), 1.0).cold_at(Vec3::ZERO)
 }
 
 /// One plant of `block`, rooted at the origin and `height` tall, drawn across `half_width` either side with `ChunkMaterial`.
@@ -46,8 +45,8 @@ pub fn tree_mesh(regions: &RegionStore, tree: &Tree, keep: impl Fn(I64Vec3, Bloc
         }
     });
     let mut look = TreeTints::new([tree], tree.base, 1).look_at(IVec3::ZERO).expect("a tree has a look");
-    // a pine's boughs are drawn from its trunk, so with none of its other logs kept they go too
-    look.pine &= blocks.iter().any(|(&c, &b)| b == BlockType::Log && !look.in_trunk(c));
+    // branches are drawn from the trunk, so with none of its other logs kept they go too
+    look.limbs = blocks.iter().any(|(&c, &b)| b == BlockType::Log && !look.in_trunk(c));
     let lone = LoneTree { blocks, look };
     // lit as if it stood alone, a block of open air round it
     let (min, max) = lone.blocks.keys().fold((IVec3::MAX, IVec3::MIN), |(lo, hi), &c| (lo.min(c), hi.max(c)));

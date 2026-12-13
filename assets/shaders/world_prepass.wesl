@@ -32,7 +32,7 @@ fn vertex(vertex_in: prepass_io::Vertex) -> prepass_io::VertexOutput {
 @if(VERTEX_UVS_A) {
     uv = vertex.uv;
 }
-    let press = trodden(out.world_position.xyz, uv);
+    let press = trodden(out.world_position.xyz, vertex.color.a, uv);
     out.world_position = vec4<f32>(curved(swayed(out.world_position.xyz, vertex.color.a, uv, coarse, globals.time, press)), 1.0);
     out.color = vertex.color;
     out.position = position_world_to_clip(out.world_position.xyz);
@@ -51,7 +51,7 @@ fn vertex(vertex_in: prepass_io::Vertex) -> prepass_io::VertexOutput {
     out.position.z = min(out.position.z, 1.0);
 }
 @if(VERTEX_UVS_A) {
-    out.uv = card_uv(vertex.uv);
+    out.uv = card_uv(vertex.color.a, vertex.uv);
 }
 @if(VERTEX_UVS_B) {
     out.uv_b = vertex.uv_b;

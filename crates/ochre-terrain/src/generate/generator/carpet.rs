@@ -255,7 +255,7 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, regions: 
     let (x, z) = (world.x as f64, world.z as f64);
     let place = place_of(column, world, noise);
     let mut grass = grass_at(noise.seed(), x, z, &place);
-    if let Some(wash) = regions.growth().wash(noise.seed(), x, z, grass.country) {
+    if let Some(wash) = regions.growth().wash(noise, x, z, grass.country) {
         grass.density *= 1.0 - wash.thins;
     }
     if let Some(bush) = bush(column, origin, &place, grass_tint, regions, clearings) {

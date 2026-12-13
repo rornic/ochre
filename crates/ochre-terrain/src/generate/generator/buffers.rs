@@ -1,6 +1,6 @@
 use crate::chunk::CHUNK_SIZE;
 use crate::generate::region_store::RegionStore;
-use crate::growth::Growth;
+use crate::generate::trees::TreeGround;
 use crate::grass::{grass_in, Country, Place};
 use super::flora::drift_flower;
 use super::mesh::hash01;
@@ -382,7 +382,8 @@ pub(super) fn rock_darkening(block: BlockType) -> Option<f32> {
 
 // Tints grass by climate, sampled on a coarse grid over the mesh and blended, as climate drifts over 1000s of blocks.
 pub(super) struct GrassTint<'a> {
-    growth: &'a dyn Growth,
+    // none for land with no store, which grows nothing of a game's
+    regions: Option<&'a RegionStore>,
     // a square grid of samples over the mesh, row by row from (-x, -z), outer ones on its edges so meshes share tints
     pub(super) corners: Vec<Vec3>,
     // cold at the same samples, 0 to 1, over which the long grasses go oxblood as the heath does (`oxblood_at`)
@@ -405,11 +406,11 @@ pub(super) struct GrassTint<'a> {
 impl<'a> GrassTint<'a> {
     // `origin` is where the mesh's local origin is in the world, and `scale` how many blocks one local unit is.
     pub(super) fn new(regions: &'a RegionStore, origin: Vec3, scale: f32) -> Self {
-        Self::over(regions.terrain(), regions.growth(), origin, scale)
+        Self { regions: Some(regions), ..Self::over(regions.terrain(), origin, scale) }
     }
 
     // As `new`, for land with no store.
-    pub(super) fn over(noise: &dyn TerrainSource, growth: &'a dyn Growth, origin: Vec3, scale: f32) -> Self {
+    pub(super) fn over(noise: &dyn TerrainSource, origin: Vec3, scale: f32) -> Self {
         let size = CHUNK_SIZE as f32;
         // a coarse node samples every `TINT_SPACING` blocks or so, so a valley or river shows; a chunk keeps four corners
         let side = ((size * scale / TINT_SPACING).round() as usize + 1).clamp(2, TINT_MAX_SIDE);
@@ -446,7 +447,7 @@ impl<'a> GrassTint<'a> {
                 })
                 .collect(),
             seed: noise.seed(),
-            growth,
+            regions: None,
             origin: origin.floor().as_ivec3(),
             scale,
             local_origin: origin,
@@ -570,7 +571,11 @@ impl<'a> GrassTint<'a> {
         let tint = tint * Vec3::ONE.lerp(LONG_GROUND, smoothstep(LONG_WASH.0, LONG_WASH.1, grass.height) * keep);
         let block = world.round().as_ivec3();
         // block by block between what has fallen there
-        let tint = match self.growth.wash(self.seed, world.x as f64, world.z as f64, country) {
+        let wash = self.regions.and_then(|r| {
+            let wash = r.growth().wash(r.terrain(), world.x as f64, world.z as f64, country)?;
+            r.sampler().holds_plants(world.x.floor() as i64, world.z.floor() as i64).then_some(wash)
+        });
+        let tint = match wash {
             Some(wash) => tint.lerp(wash.from.lerp(wash.to, hash01(block, FLECK_SALT + 1)), wash.share * keep),
             None => tint,
         };
@@ -727,7 +732,7 @@ mod russet_tests {
 
     fn tint(cold: f32) -> GrassTint<'static> {
         GrassTint {
-            growth: &crate::growth::NoGrowth,
+            regions: None,
             corners: vec![Vec3::ONE; 4],
             cold: vec![cold; 4],
             brown: vec![cold; 4],
@@ -745,7 +750,7 @@ mod russet_tests {
     fn test_cold_grass_is_khaki_and_never_green_where_warm_grass_stays_green() {
         use ochre_base::biome::{grass_tint, Climate};
         let at = |temperature: f32, humidity: f32| GrassTint {
-            growth: &crate::growth::NoGrowth,
+            regions: None,
             corners: vec![grass_tint(Climate { temperature, humidity }); 4],
             cold: vec![1.0 - smoothstep(OXBLOOD_FULL_BELOW, OXBLOOD_NONE_ABOVE, temperature); 4],
             brown: vec![1.0 - smoothstep(BROWN_FULL_BELOW, BROWN_NONE_ABOVE, temperature); 4],

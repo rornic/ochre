@@ -16,7 +16,7 @@ pub trait Growth: Send + Sync {
         Vec::new()
     }
 
-    /// The plant in one of `plants`' columns, its foot's middle at `foot`, in world blocks. Keep it within a chunk of its foot.
+    /// The plant in one of `plants`' columns, its foot's middle at `foot`, in world blocks. Keep it within 11 blocks of its foot (`GROUP_OVERHANG`), or it vanishes while still in view.
     fn plant(&self, _land: &dyn TerrainSource, _foot: Vec3, _cell: i64) -> Plant {
         Plant::default()
     }
@@ -26,13 +26,13 @@ pub trait Growth: Send + Sync {
         None
     }
 
-    /// The block whose painting grass ground at (x, z) is drawn with, in place of the grass's.
+    /// The block whose painting grass ground at (x, z) is drawn with, in place of the grass's. Not asked of rock and cliffs, where no plant stands, and nor is `wash`.
     fn ground(&self, _land: &dyn TerrainSource, _x: f64, _z: f64) -> Option<BlockType> {
         None
     }
 
     /// How far growth at (x, z) takes the ground's colour and the grass on it.
-    fn wash(&self, _seed: u32, _x: f64, _z: f64, _country: Country) -> Option<Wash> {
+    fn wash(&self, _land: &dyn TerrainSource, _x: f64, _z: f64, _country: Country) -> Option<Wash> {
         None
     }
 
@@ -64,12 +64,13 @@ pub struct Stem {
     pub tint: Vec3,
 }
 
-/// A painted branch, drawn as a card: its foot, the way and how far it runs, half its width across, the way it's lit from, its tint over the grass's, and the game block (`Flora::Branch`) it is painted as.
+/// A painted branch, drawn as a card: its foot, the way and how far it runs, half its width across, how far its tip droops as a share of its length, the way it's lit from, its tint over the grass's, and the game block (`Flora::Branch`) it is painted as.
 #[derive(Clone, Copy, Debug)]
 pub struct Branch {
     pub foot: Vec3,
     pub along: Vec3,
     pub across: Vec3,
+    pub droop: f32,
     pub shading: Vec3,
     pub tint: Vec3,
     pub sprite: BlockType,
