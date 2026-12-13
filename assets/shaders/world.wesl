@@ -9,7 +9,7 @@ import super::block_texture::{
     material_sample, material_triplanar, material_uv, triplanar_footprint,
 };
 import super::hash::value_noise;
-import super::foliage::{card_uv, given_up, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint};
+import super::foliage::{card_uv, given_up, is_flora, is_leaf, leaf_holes_filled, stem_tint, swayed, trodden, trodden_tint, far_trodden_tint, is_carpet};
 import super::fog::fogged;
 import super::painterly::painterly_saturation;
 import super::terrain_detail::surface_detail;
@@ -112,10 +112,14 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         uv = material_uv(vertex.position, world_from_local[3].xyz, vertex.normal, vertex.uv);
     }
     let press = trodden(out.world_position.xyz, vertex.color.a, vertex.uv);
+    var tint = vertex.color.rgb;
+    if is_carpet(vertex.color.a, vertex.uv) {
+        tint = far_trodden_tint(tint, out.world_position.xyz);
+    }
     let swaying = swayed(out.world_position.xyz, vertex.color.a, vertex.uv, coarse, view_bindings::globals.time, press);
     // bent where it's drawn, so shadows and fog are looked up where it's seen
     out.world_position = vec4<f32>(curved(swaying), 1.0);
-    out.color = vec4<f32>(trodden_tint(vertex.color.rgb, press.x, 1.0 - clamp(card_uv(vertex.color.a, vertex.uv).y, 0.0, 1.0)), vertex.color.a);
+    out.color = vec4<f32>(trodden_tint(tint, press.x, 1.0 - clamp(card_uv(vertex.color.a, vertex.uv).y, 0.0, 1.0)), vertex.color.a);
     out.position = position_world_to_clip(out.world_position.xyz);
     // a mesh fading out sits a little farther than it is, so what replaces it wins where they coincide
     out.position.z *= 1.0 - material_fade.z;
@@ -203,6 +207,11 @@ fn fragment(
     let wall_uv = vec2<f32>(select(in.uv.y, in.uv.x, wall_faces_z), -uncurved(world_position).y);
     let wall_footprint = material_footprint(wall_uv);
     let flat_position = uncurved(world_position);
+    // ground pales where it's trodden far off, where its carpet is thin or gone; bare rock's tint is white already
+    var vertex_tint = in.color.rgb;
+    if material_layer(in.color.a) >= 0 {
+        vertex_tint = far_trodden_tint(vertex_tint, flat_position);
+    }
     // how the texture covers the screen, from the position relative to the camera, as world positions are too coarse
     let sculpted_footprint = triplanar_footprint(direction_view_to_world(view_at));
     // blocks per pixel up the face, worked out here as derivatives need uniform control flow
@@ -225,7 +234,7 @@ fn fragment(
         let face = flat_side * sign(dot(flat_side, smooth_facing) + 1e-6);
         let facing = normalize(mix(face, smooth_facing, smoothstep(0.6, 0.9, dot(face, smooth_facing))));
         let tinted_side = sculpt_side;
-        let tint = in.color.rgb;
+        let tint = vertex_tint;
         if coarse {
             color = block_mean(in.color.a);
         } else {
@@ -311,7 +320,7 @@ fn fragment(
     }
 }
     // ambient occlusion and grass/leaf tint, which sculpted ground applied itself above
-    var tinted = select(color.rgb * stem_tint(in.color.a, color.rgb, in.color.rgb), color.rgb, sculpted);
+    var tinted = select(color.rgb * stem_tint(in.color.a, color.rgb, vertex_tint), color.rgb, sculpted);
     if painted {
         tinted = tinted * drift(world_position.xz);
     }
