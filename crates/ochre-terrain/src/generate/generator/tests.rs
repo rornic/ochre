@@ -4472,7 +4472,7 @@ impl crate::growth::Growth for Planted {
     }
 
     fn plant(&self, _: &dyn TerrainSource, foot: Vec3, _: i64) -> crate::growth::Plant {
-        let stem = crate::growth::Stem { foot, lean: Vec2::new(0.4, 0.0), height: 3.0, radius: 0.05, tint: Vec3::ONE };
+        let stem = crate::growth::Stem { foot, lean: Vec2::new(0.4, 0.0), height: 3.0, radius: 0.05, tint: Vec3::new(0.25, 1.0, 0.25) };
         let branch = crate::growth::Branch { foot: foot + Vec3::Y * 2.0, along: Vec3::X, across: Vec3::Z * 0.5, droop: 0.12, shading: Vec3::Y, tint: Vec3::ONE, sprite: PLANTED };
         crate::growth::Plant { stems: vec![stem], branches: vec![branch] }
     }
@@ -4538,6 +4538,8 @@ fn what_a_game_grows_is_drawn_near_and_far_and_shapes_the_trees() {
         };
         let of = |block: BlockType, face: Face| move |alpha: f32| (alpha - block.tile(face).atlas_cell()).abs() < 0.5;
         let stem = |alpha: f32| (alpha - Tile::LogBark.atlas_cell() - super::trees_mesh::STEM_MARK).abs() < 0.01;
+        let Some(VertexAttributeValues::Float32x4(colours)) = near.opaque.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("no colours") };
+        assert!(colours.iter().filter(|c| stem(c[3])).all(|c| c[1] > 3.0 * c[0]), "a stem takes its own tint");
         let trees = crate::generate::trees::trees_near(regions.terrain(), &mut regions.sampler(), at - 500, at + 500);
         let shapes = trees.iter().filter(|t| t.trunk == 9 && t.width() == 2 && t.trunk_radius() == 0.4).count();
         let bushes = super::carpet::carpet_mesh(carpet, &regions, &[]).map_or(0, |m| count(&m, &of(BlockType::Shrub, Face::Side)));
