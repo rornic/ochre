@@ -756,9 +756,9 @@ fn far_plants(regions: &RegionStore, heights: &mut HeightSampler, key: LodKey, t
             if !(min.y..min.y + blocks).contains(&at.y) || taken.contains(&at.with_y(TRUNK)) || taken.contains(&at) {
                 continue;
             }
-            // shrubs alone are blocks, which a node draws past the carpet's reach
-            if plant_at(&columns, noise.biomes(), noise.seed(), trees, origin, (x, z)).is_some_and(|c| c.accent == Some(BlockType::Shrub)) {
-                plants.push((at.as_ivec3(), BlockType::Shrub));
+            // shrubs and heath alone are blocks, which a node draws past the carpet's reach
+            if let Some(plant) = plant_at(&columns, noise.biomes(), noise.seed(), trees, origin, (x, z)).and_then(|c| c.accent).filter(|&a| matches!(a, BlockType::Shrub | BlockType::Heath)) {
+                plants.push((at.as_ivec3(), plant));
             }
         }
     }
