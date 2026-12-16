@@ -1319,11 +1319,8 @@ fn forest(regions: &RegionStore) -> (I64Vec3, Vec<crate::generate::trees::Tree>)
         .get_or_init(|| {
             let mut heights = regions.sampler();
             let centre = forest_at(5);
-            let nearby = (-3..=3)
-                .flat_map(|x| (-3..=3).map(move |z| centre + I64Vec2::new(x, z) * 128 - 128));
-            let corner = (-4..4)
-                .flat_map(|x| (-4..4).map(move |z| I64Vec2::new(x, z) * 1024))
-                .chain(nearby)
+            let corner = (-1..=1)
+                .flat_map(|x| (-1..=1).map(move |z| centre + I64Vec2::new(x, z) * 128 - 128))
                 .max_by_key(|&c| trees_near(regions.terrain(), &mut heights, c, c + 255).len())
                 .unwrap();
             let trees = trees_near(regions.terrain(), &mut heights, corner, corner + 255);
@@ -2252,12 +2249,10 @@ fn test_pines_grow_on_a_mountains_lower_slopes() {
 fn test_no_pines_stand_in_savanna_jungle_or_desert() {
     use crate::generate::trees::{trees_near, TreeKind};
     use ochre_world::worldmap::climate::BiomeKind;
-    let terrain = ochre_world::worldmap::WorldTerrain::new(std::sync::Arc::new(
-        ochre_world::worldmap::generate(1, ochre_world::worldmap::WorldConfig::default()),
-    ));
+    let terrain = ochre_world::worldmap::test_world(1, false);
     let map = terrain.map().clone();
     let dim = map.dim();
-    let regions = RegionStore::new(std::sync::Arc::new(terrain));
+    let regions = RegionStore::new(terrain);
     let mut heights = regions.sampler();
     let (mut hot_trees, mut high_hot_trees, mut places) = (0, 0, 0);
     for kind in [BiomeKind::Savanna, BiomeKind::Jungle] {
@@ -2309,9 +2304,7 @@ fn test_no_pines_stand_in_savanna_jungle_or_desert() {
 
 #[test]
 fn test_the_foothills_round_a_range_are_much_rougher_than_the_lowland_far_from_one() {
-    let terrain = ochre_world::worldmap::WorldTerrain::new(std::sync::Arc::new(
-        ochre_world::worldmap::generate(1, ochre_world::worldmap::WorldConfig::default()),
-    ));
+    let terrain = ochre_world::worldmap::test_world(1, false);
     let map = terrain.map().clone();
     let dim = map.dim();
     let (mut near, mut far) = (Vec::new(), Vec::new());
@@ -3597,7 +3590,6 @@ fn far_crowns_are_fewer_bigger_cards_as_the_cells_widen_and_stay_over_the_crown(
 fn far_trees_cost_fewer_vertices_than_the_planted_cubes_they_replace() {
     use crate::generate::trees::{Tree, TreeKind};
     let regions = RegionStore::new(ochre_world::worldmap::test_terrain(1));
-    let mut shown = Vec::new();
     for (kind, trunk, spread) in [
         (TreeKind::Broadleaf, 10, 4.5),
         (TreeKind::Pine, 16, 4.5),
@@ -3626,12 +3618,10 @@ fn far_trees_cost_fewer_vertices_than_the_planted_cubes_they_replace() {
             };
             let planted = count(Vec::new(), false);
             let far = count(super::lod::far_boxes(&tree, I64Vec3::ZERO, cell), true);
-            shown.push(format!("{kind:?} {trunk}/{spread} cell {cell}: planted {planted}, far {far}"));
             // cards cost less than the planted cubes at 2 blocks, and about what a small tree costs at 4, where those are few
             assert!(far < if cell == 2 { planted } else { planted * 3 / 2 }, "{kind:?} {trunk} at {cell}: far {far} vertices, planted {planted}");
         }
     }
-    println!("{}", shown.join("\n"));
 }
 
 #[test]
@@ -4208,23 +4198,26 @@ fn test_lake_and_river_beds_take_the_ground_round_them_and_the_sea_keeps_its_san
     let terrain = Arc::new(WorldTerrain::new(map.clone()));
     let regions = Arc::new(RegionStore::new(terrain.clone()));
     let (mut fresh, mut sea): (HashMap<u8, usize>, HashMap<u8, usize>) = (HashMap::new(), HashMap::new());
-    let mut rivers: HashMap<u8, usize> = HashMap::new();
+    let mut fresh_seen = 0;
     for i in (0..map.height.len()).step_by(211) {
         let (x, z) = map.cell_centre(i % map.dim(), i / map.dim());
         let s = terrain.sample(x, z);
         let tally = match s.water_kind {
-            WaterKind::Lake | WaterKind::River => &mut fresh,
+            // each bed builds a region, so take every 4th of the ~600 fresh ones and all of the ~50 sea ones
+            WaterKind::Lake | WaterKind::River => {
+                fresh_seen += 1;
+                if fresh_seen % 4 != 0 {
+                    continue;
+                }
+                &mut fresh
+            }
             WaterKind::Ocean if s.height > WATER_LEVEL as f64 - 6.0 => &mut sea,
             _ => continue,
         };
         let ground = regions.sampler().ground_top(x as i64, z as i64);
         let bed = block_at(&regions, x as i64, ground - 1, z as i64) as u8;
         *tally.entry(bed).or_default() += 1;
-        if s.water_kind == WaterKind::River {
-            *rivers.entry(bed).or_default() += 1;
-        }
     }
-    eprintln!("fresh beds by block code {fresh:?}, of them rivers {rivers:?}, shallow sea {sea:?}");
     let share = |t: &HashMap<u8, usize>| t.get(&(BlockType::Sand as u8)).copied().unwrap_or(0) as f64 / t.values().sum::<usize>().max(1) as f64;
     assert!(fresh.values().sum::<usize>() > 100 && sea.values().sum::<usize>() > 20);
     assert!(fresh.len() >= 3 && share(&fresh) < 0.5, "fresh beds are mostly sand or all one block: {fresh:?}");
@@ -4234,9 +4227,7 @@ fn test_lake_and_river_beds_take_the_ground_round_them_and_the_sea_keeps_its_san
 // A chunk lays water only where the map holds it, and in a cliff's cut beside such water: no single blocks of it stuck to a fall's cliff.
 #[test]
 fn test_round_falls_no_water_stands_apart_from_the_water_the_map_holds() {
-    use ochre_world::worldmap::{character::world_config, generate, WorldConfig, WorldTerrain};
-    let map = Arc::new(generate(6, world_config(6, WorldConfig::default())));
-    let terrain = Arc::new(WorldTerrain::new(map));
+    let terrain = ochre_world::worldmap::test_world(6, true);
     let mut falls = terrain.falls();
     falls.sort_by(|a, b| b.2.total_cmp(&a.2));
     let regions = Arc::new(RegionStore::new(terrain));
@@ -4281,8 +4272,12 @@ fn test_trunks_far_into_the_negative_world_are_not_read_by_the_shader_as_sculpte
     let regions = Arc::new(RegionStore::new(ochre_world::worldmap::test_terrain(5)));
     let mut heights = regions.sampler();
     // the shader takes `uv.x` under -512 as sculpted ground, which a bark phase from a negative position gave it
-    let trees = trees_near(regions.terrain(), &mut heights, I64Vec2::new(-7000, -3000), I64Vec2::new(-1600, 3000));
-    let tree = trees.iter().find(|t| t.trunk >= 6 && t.base.x < -1600).expect("no tree far into the negative world");
+    let tree = (0..10)
+        .find_map(|i| {
+            let min = I64Vec2::new(-2112 - i * 512, -256);
+            trees_near(regions.terrain(), &mut heights, min, min + 512).into_iter().find(|t| t.trunk >= 6 && t.base.x < -1600)
+        })
+        .expect("no tree far into the negative world");
     let mid = tree.base + I64Vec3::new(0, tree.trunk / 2, 0);
     let coord = ChunkCoordinate(mid.div_euclid(I64Vec3::splat(16)));
     let mut neighbours = vec![None; 26];
@@ -4367,9 +4362,7 @@ fn tuft_on_a_cliff_keeps_its_size() {
 #[test]
 fn test_a_rapid_is_a_sloped_surface_with_no_walls_of_water_in_it() {
     use bevy::render::mesh::{Indices, VertexAttributeValues};
-    use ochre_world::worldmap::{character::world_config, generate, WorldConfig, WorldTerrain};
-    let map = Arc::new(generate(6, world_config(6, WorldConfig::default())));
-    let regions = Arc::new(RegionStore::new(Arc::new(WorldTerrain::new(map))));
+    let regions = Arc::new(RegionStore::new(ochre_world::worldmap::test_world(6, true)));
     let coord = ChunkCoordinate(I64Vec3::new(-513, 13, 950));
     let mut neighbours = vec![None; 26];
     for (dx, dy, dz) in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| (x, y, z)))) {

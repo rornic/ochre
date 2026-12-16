@@ -369,6 +369,22 @@ pub fn test_terrain(seed: u32) -> Arc<WorldTerrain> {
         .clone()
 }
 
+/// A full-size world as the game builds it (`character` as `load_world` sets it), made once per seed in a test run.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_world(seed: u32, character: bool) -> Arc<WorldTerrain> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Cell = Arc<OnceLock<Arc<WorldTerrain>>>;
+    static WORLDS: Mutex<Option<HashMap<(u32, bool), Cell>>> = Mutex::new(None);
+    // the lock only finds the cell, so different seeds generate in parallel
+    let cell = WORLDS.lock().unwrap().get_or_insert_default().entry((seed, character)).or_default().clone();
+    cell.get_or_init(|| {
+        let config = if character { character::world_config(seed, WorldConfig::default()) } else { WorldConfig::default() };
+        Arc::new(WorldTerrain::new(Arc::new(generate(seed, config))))
+    })
+    .clone()
+}
+
 /// The middle of a thick, gentle forest on a test world, nearest its centre.
 #[cfg(any(test, feature = "test-support"))]
 pub fn forest_spot(terrain: &WorldTerrain) -> bevy::math::I64Vec2 {

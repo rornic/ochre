@@ -406,8 +406,6 @@ mod tests {
         assert!(feet.x < 1.0, "{feet}");
     }
 
-    // ---- spike: which staircase faces a jumping player can climb (docs/meso-spike.md) ----
-
     // `n` ledges from x = 1, each `rise` high with a flat `tread` and vertical face, over ground at 0.
     #[allow(clippy::type_complexity)]
     fn stairs(rise: f32, tread: f32, n: usize) -> (Vec<[Vec3; 3]>, impl Fn(Vec3, f32, f32) -> Option<f32>) {
@@ -453,20 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn spike_which_ledge_heights_a_jumping_player_climbs() {
-        eprintln!("rise  tread  top reached of 6 ledges");
-        for rise in [1.0f32, 1.5, 2.0, 2.3, 2.6, 3.0, 4.0] {
-            let row: Vec<String> = [0.6f32, 1.0, 2.0].iter().map(|&tread| format!("{:5.1}", climb(rise, tread, 6))).collect();
-            eprintln!("{rise:4.1}  tread 0.6 / 1 / 2:  {}", row.join(" "));
-        }
-        eprintln!("the limit: rise 2.05 .. 2.30, tread 1");
-        for rise in [2.05f32, 2.1, 2.15, 2.2, 2.25, 2.3] {
-            eprintln!("  rise {rise:.2}: {:.1}", climb(rise, 1.0, 6));
-        }
-        eprintln!("how shallow a tread still gives footing, rise 1.5, 6 ledges (top 9)");
-        for tread in [0.05f32, 0.1, 0.2, 0.3, 0.4, 0.5] {
-            eprintln!("  tread {tread:.2}: {:.1}", climb(1.5, tread, 6));
-        }
+    fn a_jumping_player_climbs_ledges_up_to_a_step_and_a_jump() {
         // a rise of a step or a jump is climbed, one past both is a wall whatever the tread
         assert!(climb(1.0, 1.0, 6) > 5.9, "a step-high stair is climbed");
         assert!(climb(4.0, 1.0, 6) < 4.0, "a four-block face is not");
