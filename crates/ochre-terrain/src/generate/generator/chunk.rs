@@ -316,11 +316,12 @@ pub fn generate_chunk_with(
                 continue;
             }
             if let Some(cover) = plant_at(&columns, biomes, seed, &trees, (origin.x, origin.z), (x, z)) {
-                // shrubs stay blocks; the rest grows in the carpet
-                if cover.accent == Some(BlockType::Shrub) {
-                    chunk_data.set_block_at(coord, BlockType::Shrub);
+                // shrubs and heath stay blocks; the rest grows in the carpet
+                let woody = cover.accent.filter(|&a| matches!(a, BlockType::Shrub | BlockType::Heath));
+                if let Some(plant) = woody {
+                    chunk_data.set_block_at(coord, plant);
                 }
-                chunk_data.cover.push((coord, Cover { accent: cover.accent.filter(|&a| a != BlockType::Shrub), ..cover }));
+                chunk_data.cover.push((coord, Cover { accent: cover.accent.filter(|_| woody.is_none()), ..cover }));
             }
         }
     }
