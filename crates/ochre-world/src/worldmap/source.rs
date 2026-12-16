@@ -1643,9 +1643,7 @@ mod river_bank_tests {
     #[test]
     fn a_kopje_is_bare_rock_where_its_heap_stands_over_the_plain_and_nowhere_else() {
         // seed 1337 has savanna with kopjes round -700 -928, on the map a game builds
-        let config =
-            super::super::character::world_config(1337, super::super::WorldConfig::default());
-        let terrain = WorldTerrain::new(Arc::new(super::super::generate(1337, config)));
+        let terrain = super::super::test_world(1337, true);
         let (mut rocky, mut heaped) = (0, 0);
         for i in 0..400 {
             for j in 0..400 {
@@ -1835,8 +1833,7 @@ mod river_bank_tests {
     #[test]
     fn almost_no_tall_dunes_are_within_30_blocks_of_river_or_lake_water() {
         for seed in [1u32, 42, 1337, 300059728] {
-            let config = super::super::character::world_config(seed, Default::default());
-            let terrain = WorldTerrain::new(Arc::new(super::super::generate(seed, config)));
+            let terrain = super::super::test_world(seed, true);
             let (mut tall, mut near) = (0, 0);
             for i in 0..1400 {
                 for j in 0..1400 {
@@ -2109,8 +2106,7 @@ mod river_bank_tests {
 
     #[test]
     fn adjacent_river_water_and_bank_remain_contained() {
-        let map = Arc::new(super::super::generate(1, Default::default()));
-        let terrain = WorldTerrain::new(map);
+        let terrain = super::super::test_world(1, false);
         let (x, z, water, bank) = river_edge(&terrain, (8220, -5324));
         let up = terrain.sample(x as f64, z as f64);
         let down = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -2150,8 +2146,7 @@ mod river_bank_tests {
 
     #[test]
     fn river_edge_holds_water_on_seed_42() {
-        let map = Arc::new(super::super::generate(42, Default::default()));
-        let terrain = WorldTerrain::new(map);
+        let terrain = super::super::test_world(42, false);
         let (_, _, water, bank) = river_edge(&terrain, (12040, -24720));
         assert!(
             ochre_terrain::generate::region_store::bed_top(bank as f32, 0.0)
@@ -2164,8 +2159,8 @@ mod river_bank_tests {
 
     #[test]
     fn lake_outlet_holds_its_river_water() {
-        let map = Arc::new(super::super::generate(42, Default::default()));
-        let terrain = WorldTerrain::new(map.clone());
+        let terrain = super::super::test_world(42, false);
+        let map = terrain.map().clone();
         for i in 0..map.height.len() {
             if map.water_kind[i] != WaterCell::River as u8 {
                 continue;
