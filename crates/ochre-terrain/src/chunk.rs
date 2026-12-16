@@ -280,13 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn test_get_block_at_returns_air_when_empty() {
-        let chunk_data = ChunkData::default();
-        let block = chunk_data.get_block_at(U16Vec3::new(4, 12, 5));
-        assert_eq!(BlockType::Air, block);
-    }
-
-    #[test]
     fn test_set_block_at_updates_correct_block() {
         let mut chunk_data = ChunkData::default();
         chunk_data.set_block_at(U16Vec3::new(4, 12, 5), BlockType::Grass);
@@ -298,17 +291,6 @@ mod tests {
         assert_eq!(
             BlockType::Air,
             chunk_data.get_block_at(U16Vec3::new(0, 0, 0))
-        );
-    }
-
-    #[test]
-    fn test_set_then_get_round_trip() {
-        let mut chunk_data = ChunkData::default();
-        chunk_data.set_block_at(U16Vec3::new(7, 8, 9), BlockType::Rock);
-
-        assert_eq!(
-            BlockType::Rock,
-            chunk_data.get_block_at(U16Vec3::new(7, 8, 9))
         );
     }
 

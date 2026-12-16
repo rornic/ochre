@@ -1,6 +1,6 @@
 # Meso slice 1: what it found, and the decision for slice 2
 
-Slice 1 of `docs/designs/meso-scale-geography.md` built a scorer of distinctive places and a spike, and changed no map. Its question: do the world's systems already make landmarks on steppe and tundra, or is an amplifier needed? Details are in `docs/meso-baseline.md` and `docs/meso-spike.md`.
+Slice 1 of `docs/designs/meso-scale-geography.md` built a scorer of distinctive places and a spike, and changed no map. Its question: do the world's systems already make landmarks on steppe and tundra, or is an amplifier needed?
 
 ## Findings
 

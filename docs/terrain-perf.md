@@ -273,8 +273,7 @@ performance.
 
 Final viewer generation times were 13.0 s (42), 11.4 s (1) and 19.1 s (1337), without
 concurrent builds/tests. Earlier baseline captures were not all taken under equivalent
-load, so no generation speedup or regression ratio is claimed. See
-[tectonic-mvp.md](tectonic-mvp.md) for same-scale visual comparisons and open issues.
+load, so no generation speedup or regression ratio is claimed.
 
 ## Tectonic MVP draft follow-up from 4883cfa
 
@@ -463,7 +462,7 @@ Map generation (`par_rows`, the erosion tiles and the river profile pass) now us
 
 ## Bedded terraces
 
-The terraced staircase (a height-only function with per-square flight sizes) is replaced by sedimentary beds with noise facies (see [tectonic-mvp.md](tectonic-mvp.md)). `bed` is a few integer hashes per `rock_at_cell` call in the erosion loops; map generation time was not A/B measured. Vertex counts change with the world, so `bench` has no like-for-like baseline across this change.
+The terraced staircase (a height-only function with per-square flight sizes) is replaced by sedimentary beds with noise facies. `bed` is a few integer hashes per `rock_at_cell` call in the erosion loops; map generation time was not A/B measured. Vertex counts change with the world, so `bench` has no like-for-like baseline across this change.
 
 ## Rock blocks
 
@@ -505,7 +504,7 @@ The longest run is 140 blocks, so HEAD already passes the design's provisional l
 
 Per-stage generation time (`OCHRE_STAGE_TIMES=1`). Seed 1, 5.5 s total: tectonics 0.32 s, geology 0.24, hydrology 0.91, erosion 2.31, carve passes 0.12, scatter 0.15, hydrology again 0.89, landform 0.18, climate 0.12, roughness 0.06, label 0.11. Seed 1337, 8.6 s total: the same except carve passes 3.1 to 3.5 s and landform 0.17 to 0.23. Carve passes is the stage whose cost varies most between seeds.
 
-Census at HEAD (`scripts/census.sh 1 64`, per-seed rows in `docs/census-head.csv`; shares are of land cells, land is ground at or above sea level):
+Census at HEAD (`scripts/census.sh 1 64`; shares are of land cells, land is ground at or above sea level):
 
 | Measure | Result | Design goal |
 | --- | --- | --- |
@@ -532,7 +531,7 @@ Guarded by `worldmap::portable_maths` (the map's hash is pinned and is the same 
 
 `humidity` is new in `ClimateConfig` (default 1.0, appended to the map file's config) and multiplies the rain that biome moisture sees: `moisture = rain * humidity / demand`. Hydrology reads the same moisture field for how much ground soaks up, so humid worlds shed more water to rivers and lakes; lake outlines and deep-cell counts change (seed 1: deep14 1703 to 2615), while uncontained cells stay 0 and lake and coast walls and steps stay 0. The first plan, changing the vapour entering at the upwind edge, has no effect (vapour over the sea rebuilds toward saturation; a 24-seed census with that value at 0.90 was identical). Without humidity, hot-dry was the largest lowland group on 32 of 64 seeds (wet 20, cold 12) because moisture demand grows with warmth.
 
-64-seed census with the character on (seeds 1 to 64, rows in `docs/census-pr1.csv`) against HEAD's census above:
+64-seed census with the character on (seeds 1 to 64) against HEAD's census above:
 
 | Measure | HEAD | Character on | Goal |
 | --- | --- | --- | --- |
@@ -555,7 +554,7 @@ Before this, a world's lowland warmth was its drawn baseline plus 0.06 of noise,
 
 `treeline(R)` replaces the fixed 1100 to 1650 m: it moves 3500 blocks per unit of regional warmth (`LAPSE_PER_BLOCK`), is exactly 1100 to 1650 at the default warmth, starts at 50 m at the lowest, and ends at least 100 m above its start. A cold world's mountains are bare above a low line; a hot world's forest climbs.
 
-64-seed census (`docs/census-1b.csv`) against the previous commit's:
+64-seed census against the previous commit's:
 
 | Measure | Humidity only | With gradient |
 | --- | --- | --- |
@@ -663,7 +662,7 @@ A cone raised on a volcanic province had meadow on its slopes and grass-skinned 
 
 **Swamp** (`BiomeKind::Swamp = 11`, `biome/swamp.rs`): density 0.12, tint (0, +0.20), mud (dirt) under 3 blocks over the sea, clay at springs. Rule in `climate::run` before `tidy_biomes`: grassland, forest or jungle, not mountain, 40 m or less over the sea, slope under 0.2, moisture 0.65 or more, within about 13 cells of a river or lake; swamp cells the tidying pushed past 40 m or onto mountain return to their climate biome. The design's rule (20 m, slope 0.1, moisture 0.7, 10 cells) gave under 1% of land everywhere (low land is only 3% to 4% of land and half of it is steeper than 0.1) and 0 on two of six seeds. Not-swamp is guaranteed by the rule: swamp stays under 40 m and mountain landform starts at 70 m with a slope or 150 m.
 
-64-seed census (`docs/census-pr6.csv`): land share in 15% to 70% on 62, spawn found on 64, no biome over 70% of land, 22 seeds with 15% or more cold biomes, 52 hot and dry, 59 wet (forest, jungle, swamp); swamp on 62 seeds, 1% or more on 20, at most 2.4% of land; mountain landform 27% of land on average (50% at most), now reported as `mountain_share` since the biome layer has no mountain. The slowest generation is 13.3 s uncontended (an earlier census read 17.7 s because tests ran beside it).
+64-seed census: land share in 15% to 70% on 62, spawn found on 64, no biome over 70% of land, 22 seeds with 15% or more cold biomes, 52 hot and dry, 59 wet (forest, jungle, swamp); swamp on 62 seeds, 1% or more on 20, at most 2.4% of land; mountain landform 27% of land on average (50% at most), now reported as `mountain_share` since the biome layer has no mountain. The slowest generation is 13.3 s uncontended (an earlier census read 17.7 s because tests ran beside it).
 
 **An unrelated bug found on the way** (from tableland, PR 3): `rock_at_cell` computed `base_soft`, a noise call, on every lookup, and erosion makes millions of them: erosion went from 2.2 s to 6.1 s on seed 1337. The soft share per cell is now cached by `geology::generate` (`WorldMap::soft`, not saved, never part of map equality) and erosion is back to 2.2 s.
 

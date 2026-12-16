@@ -696,6 +696,7 @@ mod tests {
             (UVec2::new(1920, 1080), UVec2::new(640, 360)),
             (UVec2::new(2560, 1440), UVec2::new(640, 360)),
             (UVec2::new(3840, 2160), UVec2::new(640, 360)),
+            (UVec2::new(800, 600), UVec2::new(400, 300)),
             (UVec2::ZERO, UVec2::ONE),
         ] {
             assert_eq!(target_size(window), expected);
@@ -721,11 +722,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cloud_target_keeps_the_windows_aspect_ratio_under_the_width_cap() {
-        assert_eq!(target_size(UVec2::new(3840, 2160)), UVec2::new(640, 360));
-        assert_eq!(target_size(UVec2::new(800, 600)), UVec2::new(400, 300));
-    }
     #[test]
     fn test_pattern_covers_the_share_of_sky_asked() {
         let ranks = cloud_pattern(3);

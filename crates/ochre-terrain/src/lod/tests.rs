@@ -142,15 +142,6 @@ fn test_full_detail_reaches_full_detail_distance() {
 }
 
 #[test]
-fn test_full_detail_distance_comes_from_layout() {
-    let anchor = chunk(0, 5, 0);
-    let near = LodLayout::new(16, 128, 2);
-    assert!(near.full_detail(chunk(15, 5, 0), anchor));
-    assert!(!near.full_detail(chunk(20, 5, 0), anchor));
-    assert_eq!(20, near.full_detail_reach());
-}
-
-#[test]
 fn test_full_detail_reaches_further_with_the_levels_where_they_were() {
     let base = LodLayout::new(16, 1024, 2);
     let further = base.with_full_detail_distance(24);

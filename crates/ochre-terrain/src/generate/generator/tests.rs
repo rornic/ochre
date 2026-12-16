@@ -3597,7 +3597,6 @@ fn far_crowns_are_fewer_bigger_cards_as_the_cells_widen_and_stay_over_the_crown(
 fn far_trees_cost_fewer_vertices_than_the_planted_cubes_they_replace() {
     use crate::generate::trees::{Tree, TreeKind};
     let regions = RegionStore::new(ochre_world::worldmap::test_terrain(1));
-    let mut shown = Vec::new();
     for (kind, trunk, spread) in [
         (TreeKind::Broadleaf, 10, 4.5),
         (TreeKind::Pine, 16, 4.5),
@@ -3626,12 +3625,10 @@ fn far_trees_cost_fewer_vertices_than_the_planted_cubes_they_replace() {
             };
             let planted = count(Vec::new(), false);
             let far = count(super::lod::far_boxes(&tree, I64Vec3::ZERO, cell), true);
-            shown.push(format!("{kind:?} {trunk}/{spread} cell {cell}: planted {planted}, far {far}"));
             // cards cost less than the planted cubes at 2 blocks, and about what a small tree costs at 4, where those are few
             assert!(far < if cell == 2 { planted } else { planted * 3 / 2 }, "{kind:?} {trunk} at {cell}: far {far} vertices, planted {planted}");
         }
     }
-    println!("{}", shown.join("\n"));
 }
 
 #[test]
@@ -4208,7 +4205,6 @@ fn test_lake_and_river_beds_take_the_ground_round_them_and_the_sea_keeps_its_san
     let terrain = Arc::new(WorldTerrain::new(map.clone()));
     let regions = Arc::new(RegionStore::new(terrain.clone()));
     let (mut fresh, mut sea): (HashMap<u8, usize>, HashMap<u8, usize>) = (HashMap::new(), HashMap::new());
-    let mut rivers: HashMap<u8, usize> = HashMap::new();
     for i in (0..map.height.len()).step_by(211) {
         let (x, z) = map.cell_centre(i % map.dim(), i / map.dim());
         let s = terrain.sample(x, z);
@@ -4220,11 +4216,7 @@ fn test_lake_and_river_beds_take_the_ground_round_them_and_the_sea_keeps_its_san
         let ground = regions.sampler().ground_top(x as i64, z as i64);
         let bed = block_at(&regions, x as i64, ground - 1, z as i64) as u8;
         *tally.entry(bed).or_default() += 1;
-        if s.water_kind == WaterKind::River {
-            *rivers.entry(bed).or_default() += 1;
-        }
     }
-    eprintln!("fresh beds by block code {fresh:?}, of them rivers {rivers:?}, shallow sea {sea:?}");
     let share = |t: &HashMap<u8, usize>| t.get(&(BlockType::Sand as u8)).copied().unwrap_or(0) as f64 / t.values().sum::<usize>().max(1) as f64;
     assert!(fresh.values().sum::<usize>() > 100 && sea.values().sum::<usize>() > 20);
     assert!(fresh.len() >= 3 && share(&fresh) < 0.5, "fresh beds are mostly sand or all one block: {fresh:?}");

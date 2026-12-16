@@ -1856,9 +1856,6 @@ mod river_bank_tests {
                     near += wet as usize;
                 }
             }
-            eprintln!(
-                "DUNECHECK seed {seed}: {tall} tall dune points, {near} within 30 blocks of water"
-            );
             assert!(near * 100 <= tall, "seed {seed}: {near} of {tall}");
         }
     }
@@ -2108,57 +2105,6 @@ mod river_bank_tests {
                 1.0,
             );
         assert!(wall > floor * 5.0, "wall {wall} against floor {floor}");
-    }
-
-    #[test]
-    #[ignore = "pinned to a map the ranges' valleys moved: its river is gone from (18000, -6776), so it needs a new site"]
-    fn mountain_ground_far_from_a_river_keeps_its_own_height() {
-        let map = Arc::new(super::super::generate(3942325500, Default::default()));
-        let terrain = WorldTerrain::new(map);
-        let (x, z) = (20700.0, -1920.0);
-        let ground = terrain.sample(x, z);
-        let dry = terrain.dry_ground(x, z, 1.0);
-        assert_eq!(ground.water_kind, WaterKind::None);
-        assert!(
-            (ground.height - dry).abs() < 0.01,
-            "distant ground {} was raised above dry terrain {dry}",
-            ground.height
-        );
-        let (_, _, water, bank) = river_edge(&terrain, (18000, -6776));
-        assert!(
-            ochre_terrain::generate::region_store::bed_top(bank as f32, 0.0)
-                >= ochre_terrain::generate::region_store::water_block_top(water),
-            "bank {} does not hold neighboring water {}",
-            bank,
-            water
-        );
-        let mut wet_columns = 0;
-        for z in (-6900..-6650).step_by(8) {
-            for x in (17900..18100).step_by(8) {
-                let water = terrain.sample(x as f64, z as f64);
-                if water.water_kind != WaterKind::River {
-                    continue;
-                }
-                wet_columns += 1;
-                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let bank = terrain.sample((x + dx) as f64, (z + dz) as f64);
-                    if bank.water_kind == WaterKind::None {
-                        assert!(
-                            ochre_terrain::generate::region_store::bed_top(
-                                bank.height as f32,
-                                bank.water_surface
-                            ) >= ochre_terrain::generate::region_store::water_block_top(
-                                water.water_surface
-                            ),
-                            "water at {x},{z} is open toward {},{}",
-                            x + dx,
-                            z + dz
-                        );
-                    }
-                }
-            }
-        }
-        assert!(wet_columns > 0, "the sampled valley needs river coverage");
     }
 
     #[test]

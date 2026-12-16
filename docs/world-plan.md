@@ -1,6 +1,6 @@
 # World plan
 
-What the tectonic world covers, what is not built, and the open defects. How each part works is in `docs/landforms.md`, `docs/climate.md` and `docs/water.md`; the numbers behind each change are in `docs/terrain-perf.md`; the log of how it was built is `docs/tectonic-mvp.md`.
+What the tectonic world covers, what is not built, and the open defects. How each part works is in `docs/landforms.md`, `docs/climate.md` and `docs/water.md`; the numbers behind each change are in `docs/terrain-perf.md`.
 
 ## Scope
 
