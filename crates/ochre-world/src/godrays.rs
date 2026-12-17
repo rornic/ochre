@@ -1,7 +1,10 @@
 //! Light shafts: Bevy's volumetric fog, a box of thin air round the camera that the sun's shadow map carves
 
+use std::path::Path;
+
 use bevy::{
     app::{App, Plugin, PostStartup, Update},
+    asset::io::embedded::EmbeddedAssetRegistry,
     camera::Camera3d,
     color::Color,
     ecs::{
@@ -69,6 +72,11 @@ pub struct GodrayPlugin;
 
 impl Plugin for GodrayPlugin {
     fn build(&self, app: &mut App) {
+        // in place of Bevy's own march, which costs far more for the same shafts
+        if let Some(embedded) = app.world().get_resource::<EmbeddedAssetRegistry>() {
+            let path = Path::new("bevy_pbr/volumetric_fog/volumetric_fog.wesl");
+            embedded.insert_asset(path.to_owned(), path, include_bytes!("light_shafts.wesl").as_slice());
+        }
         app.init_resource::<TimeOfDay>()
             .init_resource::<Weather>()
             // once the camera's spawned
