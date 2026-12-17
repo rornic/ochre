@@ -4535,8 +4535,8 @@ fn what_a_game_grows_is_drawn_near_and_far_and_shapes_the_trees() {
         assert!(colours.iter().filter(|c| stem(c[3])).all(|c| c[1] > 3.0 * c[0]), "a stem takes its own tint");
         let trees = crate::generate::trees::trees_near(regions.terrain(), &mut regions.sampler(), at - 500, at + 500);
         let shapes = trees.iter().filter(|t| t.trunk == 9 && t.width() == 2 && t.trunk_radius() == 0.4).count();
-        let bushes = super::carpet::carpet_mesh(carpet, &regions, &[]).map_or(0, |m| count(&m, &of(BlockType::Shrub, Face::Side)));
-        let cards = super::carpet::bush_cards_mesh(carpet, &regions, &[]).map_or(0, |m| m.count_vertices());
+        let bushes = super::carpet::carpet_mesh(carpet, &regions, &[]).iter().map(|(_, m)| count(m, &of(BlockType::Shrub, Face::Side))).sum::<usize>();
+        let cards = super::carpet::bush_cards_mesh(carpet, &regions, &[]).iter().map(|(_, m)| m.count_vertices()).sum::<usize>();
         let counts = [count(&near.opaque, &of(PLANTED, Face::Side)), count(&near.opaque, &stem), count(&near.opaque, &of(PAVED, Face::Top)), far.iter().map(|m| count(&m.opaque, &of(PLANTED, Face::Side))).sum(), bushes, cards];
         (counts, shapes, trees.len())
     };

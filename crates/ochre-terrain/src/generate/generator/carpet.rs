@@ -48,6 +48,8 @@ const BUSH_CARD_FADE: (u32, u32) = (112, 120);
 /// How far from the camera bushes' far cards reach, in blocks.
 pub const BUSH_CARD_REACH: f32 = BUSH_CARD_FADE.1 as f32 * FADE_STEP;
 const BUSH_SALT: u32 = 7000;
+// The last fade of each band the carpet's clumps are meshed in, so a chunk draws no clump that has shrunk away over all of it.
+const BANDS: [u32; 5] = [LAWN_FADE.1, 40, 48, 56, MAIN_FADE.1];
 
 // Clumps a block of meadow holds, and how many more where it is short, so a lawn hides the ground.
 const CLUMPS: f32 = 6.0;
@@ -168,19 +170,32 @@ impl Column {
     }
 }
 
+// The carpet's buffers, one for each of `BANDS`.
+#[derive(Default)]
+struct Banded([MeshBuffers; BANDS.len()]);
+
+impl Banded {
+    // The buffers for a clump whose `fade_code` is `code`.
+    fn fading(&mut self, code: f32) -> &mut MeshBuffers {
+        let fade = code as u32 / 2 - 1;
+        &mut self.0[BANDS.iter().position(|&last| fade <= last).unwrap_or(BANDS.len() - 1)]
+    }
+}
+
 /// The chunk's carpet: clumps of painted blades off the block grid, each fading at its own distance from the camera.
-/// It's cut short within `clearings`, each a centre and a radius in blocks.
-pub fn carpet_mesh(ground: &CarpetGround, regions: &RegionStore, clearings: &[(Vec3, f32)]) -> Option<Mesh> {
+/// It's cut short within `clearings`, each a centre and a radius in blocks. One mesh a band of fades, each with how far from the camera any of it reaches.
+pub fn carpet_mesh(ground: &CarpetGround, regions: &RegionStore, clearings: &[(Vec3, f32)]) -> Vec<(f32, Mesh)> {
     let tint = GrassTint::new(regions, ground.origin.as_vec3(), 1.0);
-    let mut buffers = MeshBuffers::default();
+    let mut buffers = Banded::default();
     for column in &ground.columns {
         mesh_column(column, ground.origin, &tint, regions, clearings, &mut buffers);
     }
-    (!buffers.vertices.is_empty()).then(|| buffers.build_mesh())
+    let bands = BANDS.iter().zip(buffers.0).filter(|(_, b)| !b.vertices.is_empty());
+    bands.map(|(&last, b)| (last as f32 * FADE_STEP, b.build_mesh())).collect()
 }
 
 /// The chunk's bushes as they stand from about 40 blocks out: one card each, growing in as its clump in the carpet shrinks away, swaying, parting round nothing.
-pub fn bush_cards_mesh(ground: &CarpetGround, regions: &RegionStore, clearings: &[(Vec3, f32)]) -> Option<Mesh> {
+pub fn bush_cards_mesh(ground: &CarpetGround, regions: &RegionStore, clearings: &[(Vec3, f32)]) -> Vec<(f32, Mesh)> {
     let tint = GrassTint::new(regions, ground.origin.as_vec3(), 1.0);
     let mut buffers = MeshBuffers::default();
     for column in &ground.columns {
@@ -191,7 +206,7 @@ pub fn bush_cards_mesh(ground: &CarpetGround, regions: &RegionStore, clearings: 
             push_spine(&mut buffers, &bush.tuft, 1, 1.0, bush.sprite, bush.tints, column.lit, (out, bush.fade));
         }
     }
-    (!buffers.vertices.is_empty()).then(|| buffers.build_mesh())
+    if buffers.vertices.is_empty() { Vec::new() } else { vec![(BUSH_CARD_REACH, buffers.build_mesh())] }
 }
 
 struct DrawnBush {
@@ -248,7 +263,7 @@ fn uncut(world: Vec3, clearings: &[(Vec3, f32)]) -> f32 {
         .fold(1.0, f32::min)
 }
 
-fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, regions: &RegionStore, clearings: &[(Vec3, f32)], buffers: &mut MeshBuffers) {
+fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, regions: &RegionStore, clearings: &[(Vec3, f32)], buffers: &mut Banded) {
     let noise = regions.terrain();
     let cell = |block: BlockType| block.tile(Face::Side).atlas_cell();
     let world = column.cell + origin;
@@ -260,7 +275,7 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, regions: 
     }
     if let Some(bush) = bush(column, origin, &place, grass_tint, regions, clearings) {
         let segments = if bush.tuft.height > BUSH_TALL { 3 } else { 2 };
-        push_spine(buffers, &bush.tuft, segments, 1.0, bush.sprite, bush.tints, column.lit, (bush.fade, 0.0));
+        push_spine(buffers.fading(bush.fade), &bush.tuft, segments, 1.0, bush.sprite, bush.tints, column.lit, (bush.fade, 0.0));
     }
     let accent = column.cover.accent;
     let flower = matches!(accent, Some(BlockType::Poppy | BlockType::Dandelion | BlockType::SteppeFlower));
@@ -332,7 +347,8 @@ fn mesh_column(column: &Column, origin: IVec3, grass_tint: &GrassTint, regions: 
         } else {
             (ground_tint * ROOT_GROUND, ground_tint * country_tint * GREENER.lerp(GOLDEN, dry) * wander)
         };
-        push_clump(buffers, &tuft, 1.0, sprite, root_tint, tip, column.lit, fade_code(fade, jitter(5)));
+        let fade = fade_code(fade, jitter(5));
+        push_clump(buffers.fading(fade), &tuft, 1.0, sprite, root_tint, tip, column.lit, fade);
     }
     let standing = uncut(top + origin.as_vec3(), clearings) > 0.5;
     if let Some(plant) = accent.filter(|&a| standing && (flower || matches!(a, BlockType::Fern | BlockType::BigFern))) {
@@ -370,7 +386,7 @@ fn fade_code(range: (u32, u32), roll: f32) -> f32 {
 }
 
 // A flower or fern standing over the grass, sized as its block was.
-fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_tint: &GrassTint, (grass_height, stem): (f32, Vec3), buffers: &mut MeshBuffers) {
+fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_tint: &GrassTint, (grass_height, stem): (f32, Vec3), buffers: &mut Banded) {
     let jitter = |salt: u32| hash01(world, 900 + salt);
     let atlas = plant.tile(Face::Side).atlas_cell();
     let tint = if plant.tile(Face::Side).tinted() { grass_tint.ground_at(top) * column.shade } else { Vec3::ONE };
@@ -382,7 +398,7 @@ fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_
         let (height, half_width) = (between(BIG_FERN_HEIGHT, jitter(3)), between(BIG_FERN_HALF_WIDTH, jitter(4)));
         for turn in [0.0, std::f32::consts::FRAC_PI_6, std::f32::consts::FRAC_PI_3] {
             let tuft = Tuft { root: (top + offset).with_y(y - SINK), ground: facing, height, half_width, angle: jitter(5) * 1.57 + turn, lean: Vec3::ZERO };
-            push_clump(buffers, &tuft, 1.0, atlas, tint * FLORA_ROOT_SHADE, tint, column.lit, fade);
+            push_clump(buffers.fading(fade), &tuft, 1.0, atlas, tint * FLORA_ROOT_SHADE, tint, column.lit, fade);
         }
         return;
     }
@@ -410,7 +426,7 @@ fn mesh_plant(plant: BlockType, world: IVec3, top: Vec3, column: &Column, grass_
             lean: Vec3::ZERO,
         };
         let (root_tint, tip_tint) = if flower { (stem * ROOT_GROUND, stem) } else { (tint * FLORA_ROOT_SHADE, tint) };
-        push_clump(buffers, &tuft, 1.0, atlas, root_tint, tip_tint, column.lit, fade);
+        push_clump(buffers.fading(fade), &tuft, 1.0, atlas, root_tint, tip_tint, column.lit, fade);
     }
 }
 
@@ -433,6 +449,17 @@ mod tests {
         // a bush's clump has shrunk away before the carpet's last is dropped, and its card is gone before the cards' mesh is
         assert!(BUSH_FADE.1 < MAIN_FADE.1 && BUSH_CARD_FADE.0 > BUSH_FADE.1);
         assert!((BUSH_CARD_FADE.1 as f32 * FADE_STEP - BUSH_CARD_REACH).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_clump_is_meshed_in_a_band_that_reaches_as_far_as_it_does() {
+        for fade in LAWN_FADE.0..=MAIN_FADE.1 {
+            let mut buffers = Banded::default();
+            buffers.fading(2.0 * (1 + fade) as f32).lights.push(1.0);
+            let band = buffers.0.iter().position(|b| !b.lights.is_empty()).unwrap();
+            assert!(fade <= BANDS[band] && (band == 0 || fade > BANDS[band - 1]), "{fade} in {band}");
+        }
+        assert_eq!(MAIN_FADE.1, BANDS[BANDS.len() - 1]);
     }
 
     #[test]

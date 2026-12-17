@@ -138,11 +138,11 @@ fn chunks(regions: &Arc<RegionStore>, spawn: I64Vec3) {
     let mut best = Duration::MAX;
     for _ in 0..3 {
         let start = Instant::now();
-        vertices = grounds.iter().filter_map(|g| carpet_mesh(g, regions, &[])).map(|m| m.count_vertices()).sum();
+        vertices = grounds.iter().flat_map(|g| carpet_mesh(g, regions, &[])).map(|(_, m)| m.count_vertices()).sum();
         best = best.min(start.elapsed());
     }
     println!("{:>16}: {best:>8.1?} best of 3, {} chunks, {vertices} vertices", "carpets", grounds.len());
-    let cards: usize = grounds.iter().filter_map(|g| bush_cards_mesh(g, regions, &[])).map(|m| m.count_vertices()).sum();
+    let cards: usize = grounds.iter().flat_map(|g| bush_cards_mesh(g, regions, &[])).map(|(_, m)| m.count_vertices()).sum();
     println!("{:>16}: {cards} vertices", "bush cards");
 }
 
