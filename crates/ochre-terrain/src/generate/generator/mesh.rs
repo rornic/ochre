@@ -9,7 +9,7 @@ use super::shading::{
 };
 use super::source::{grid_index, BlockSource, BoxFaces, BoxShape, GridView, TreeFaces};
 use super::terrain::is_solid;
-use super::trees_mesh::{far_shape, mesh_trees};
+use super::trees_mesh::{far_shape, is_stem, mesh_trees, stem};
 use crate::chunk::CHUNK_SIZE;
 use crate::generate::light::SkyLight;
 use crate::generate::light::MAX_LIGHT;
@@ -387,6 +387,7 @@ pub(super) fn mesh_blocks_with(
         opaque.vertices.len(),
         if box_holes { TEXTURED } else { TEXTURED_SOLID },
     ));
+    let mut stems = [MeshBuffers::default(), MeshBuffers::default()];
     for tree_box in source.tree_boxes() {
         let (centre, extent) = (
             (tree_box.min + tree_box.max) / 2.0,
@@ -398,7 +399,15 @@ pub(super) fn mesh_blocks_with(
             tree_box.tint
         };
         if tree_box.shape != BoxShape::Cuboid {
-            far_shape(&mut opaque, tree_box, tint, cell_size as f32, BOX_LIGHT);
+            let cell = cell_size as f32;
+            if !is_stem(tree_box, cell) {
+                far_shape(&mut opaque, tree_box, tint, cell, BOX_LIGHT);
+            } else if cell_size == 1 {
+                stem(&mut stems[0], tree_box, tint, cell, BOX_LIGHT, false);
+                stem(&mut stems[1], tree_box, tint, cell, BOX_LIGHT, true);
+            } else {
+                stem(&mut opaque, tree_box, tint, cell, BOX_LIGHT, true);
+            }
             continue;
         }
         let faces = match tree_box.faces {
@@ -436,6 +445,7 @@ pub(super) fn mesh_blocks_with(
         floor_drawn,
         opaque: opaque.build_mesh(),
         cutout: None,
+        stems: (!stems[0].vertices.is_empty()).then(|| stems.map(|s| s.build_mesh())),
         water: (!water.vertices.is_empty()).then(|| water.build_mesh()),
         spray: (!spray.vertices.is_empty()).then(|| spray.build_mesh()),
         carpet,

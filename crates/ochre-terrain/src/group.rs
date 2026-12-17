@@ -1,6 +1,9 @@
 use bevy::{
     asset::{Assets, RenderAssetUsages},
-    camera::{primitives::Aabb, visibility::Visibility},
+    camera::{
+        primitives::Aabb,
+        visibility::{Visibility, VisibilityRange},
+    },
     ecs::{
         component::Component,
         entity::Entity,
@@ -53,6 +56,9 @@ pub(crate) struct SolidTerrain;
 
 /// How far past its chunks a group's meshes reach, in blocks: the limbs of the widest tree, drawn by its trunk's chunk, and a game's plants on stems.
 pub(crate) const GROUP_OVERHANG: f32 = 11.0;
+
+/// Thin stems are drawn fine in the groups whose middle is this near the camera, in blocks, and coarse past it.
+pub(crate) const STEMS_NEAR: f32 = 64.0;
 
 pub(crate) fn group_aabb() -> Aabb {
     let width = (2 * CHUNK_SIZE) as f32;
@@ -155,6 +161,7 @@ pub(crate) fn pack_group(mut merged: ChunkMeshes) -> ChunkMeshes {
     (merged.opaque, merged.cutout) = crate::shadow_mesh::split(merged.opaque);
     merged.opaque = pack(merged.opaque);
     merged.cutout = merged.cutout.map(pack);
+    merged.stems = merged.stems.map(|stems| stems.map(pack));
     merged.water = merged.water.map(pack);
     merged
 }
@@ -183,6 +190,14 @@ pub(crate) fn draw_group(
                 Transform::default(),
                 group_aabb(),
             ));
+        });
+    }
+    if let Some(stems) = merged.stems {
+        let [near, far] = stems.map(|mesh| (SolidTerrain, Mesh3d(meshes.add(mesh)), MeshMaterial3d(materials.solid_chunk.clone()), Transform::default(), group_aabb()));
+        let within = |start, end| VisibilityRange { use_aabb: true, ..VisibilityRange::abrupt(start, end) };
+        commands.entity(entity).with_children(|parent| {
+            parent.spawn((near, within(0.0, STEMS_NEAR)));
+            parent.spawn((far, within(STEMS_NEAR, f32::MAX)));
         });
     }
     if let Some(water) = merged.water {
@@ -285,6 +300,7 @@ fn merge_meshes(parts: Vec<(Vec3, Mesh)>) -> Option<Mesh> {
 pub(crate) fn merge_chunk_meshes(parts: Vec<(Vec3, ChunkMeshes)>) -> ChunkMeshes {
     let mut opaque = Vec::new();
     let mut cutout = Vec::new();
+    let mut stems = [Vec::new(), Vec::new()];
     let mut water = Vec::new();
     let mut spray = Vec::new();
     let (mut floor, mut floor_drawn) = (Vec::new(), Vec::new());
@@ -294,6 +310,9 @@ pub(crate) fn merge_chunk_meshes(parts: Vec<(Vec3, ChunkMeshes)>) -> ChunkMeshes
         spray.extend(meshes.spray.map(|mesh| (offset, mesh)));
         opaque.push((offset, meshes.opaque));
         cutout.extend(meshes.cutout.map(|mesh| (offset, mesh)));
+        for (all, mesh) in stems.iter_mut().zip(meshes.stems.into_iter().flatten()) {
+            all.push((offset, mesh));
+        }
         water.extend(meshes.water.map(|mesh| (offset, mesh)));
     }
     ChunkMeshes {
@@ -306,6 +325,7 @@ pub(crate) fn merge_chunk_meshes(parts: Vec<(Vec3, ChunkMeshes)>) -> ChunkMeshes
         }),
         water: merge_meshes(water),
         cutout: merge_meshes(cutout),
+        stems: stems.map(merge_meshes).into_iter().collect::<Option<Vec<_>>>().and_then(|s| s.try_into().ok()),
         spray: merge_meshes(spray),
         floor,
         floor_drawn,

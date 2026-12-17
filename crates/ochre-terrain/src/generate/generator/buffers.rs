@@ -133,7 +133,7 @@ impl MeshBuffers {
         self.push_mesh(vertices, light, &both);
     }
 
-    // As `push_double_sided_mesh`, each triangle once: for what the cutout material draws.
+    // As `push_double_sided_mesh`, each triangle once: for what the cutout material draws, and shapes whose insides never show, wound outward as `push_tiled_quad` is.
     pub(super) fn push_mesh(&mut self, vertices: &[(Vec3, Vec3, [f32; 2], [f32; 4])], light: f32, triangles: &[[u32; 3]]) {
         let start = self.vertices.len() as u32;
         for &(position, normal, uv, color) in vertices {
@@ -288,6 +288,8 @@ pub struct ChunkMeshes {
     pub opaque: Mesh,
     /// Outer foliage separated before upload, while generation retains its original mesh order.
     pub cutout: Option<Mesh>,
+    /// Full detail's thin stems, as drawn near the camera and from `crate::group::STEMS_NEAR` out.
+    pub stems: Option<[Mesh; 2]>,
     pub water: Option<Mesh>,
     /// Fresh water's spray, see `SprayMaterial`.
     pub spray: Option<Mesh>,
@@ -304,6 +306,7 @@ impl ChunkMeshes {
     pub fn has_geometry(&self) -> bool {
         self.opaque.count_vertices() > 0
             || self.cutout.is_some()
+            || self.stems.is_some()
             || self.water.is_some()
             || self.spray.is_some()
     }

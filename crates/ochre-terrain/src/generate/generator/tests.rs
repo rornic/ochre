@@ -4532,17 +4532,18 @@ fn what_a_game_grows_is_drawn_near_and_far_and_shapes_the_trees() {
         };
         let of = |block: BlockType, face: Face| move |alpha: f32| (alpha - block.tile(face).atlas_cell()).abs() < 0.5;
         let stem = |alpha: f32| (alpha - Tile::LogBark.atlas_cell() - super::trees_mesh::STEM_MARK).abs() < 0.01;
-        let Some(VertexAttributeValues::Float32x4(colours)) = near.opaque.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("no colours") };
+        let Some(VertexAttributeValues::Float32x4(colours)) = near.stems.as_ref().map_or(&near.opaque, |[stems, _]| stems).attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("no colours") };
         assert!(colours.iter().filter(|c| stem(c[3])).all(|c| c[1] > 3.0 * c[0]), "a stem takes its own tint");
+        let [stems, far_stems] = std::array::from_fn(|i| near.stems.as_ref().map_or(0, |stems| count(&stems[i], &stem)));
         let trees = crate::generate::trees::trees_near(regions.terrain(), &mut regions.sampler(), at - 500, at + 500);
         let shapes = trees.iter().filter(|t| t.trunk == 9 && t.width() == 2 && t.trunk_radius() == 0.4).count();
         let bushes = super::carpet::carpet_mesh(carpet, &regions, &[]).iter().map(|(_, m)| count(m, &of(BlockType::Shrub, Face::Side))).sum::<usize>();
         let cards = super::carpet::bush_cards_mesh(carpet, &regions, &[]).iter().map(|(_, m)| m.count_vertices()).sum::<usize>();
-        let counts = [count(&near.opaque, &of(PLANTED, Face::Side)), count(&near.opaque, &stem), count(&near.opaque, &of(PAVED, Face::Top)), far.iter().map(|m| count(&m.opaque, &of(PLANTED, Face::Side))).sum(), bushes, cards];
+        let counts = [count(&near.opaque, &of(PLANTED, Face::Side)), stems, far_stems, count(&near.opaque, &of(PAVED, Face::Top)), far.iter().map(|m| count(&m.opaque, &of(PLANTED, Face::Side))).sum(), bushes, cards];
         (counts, shapes, trees.len())
     };
     let (counts, shapes, trees) = drawn(true);
-    assert!(counts.iter().all(|&n| n > 0), "near branches, stems, ground, far branches, bushes, cards: {counts:?}");
+    assert!(counts.iter().all(|&n| n > 0), "near branches, stems, stems past `STEMS_NEAR`, ground, far branches, bushes, cards: {counts:?}");
     assert!(trees > 0 && shapes == trees, "{shapes} of {trees} trees have their game's shape");
-    assert_eq!(([0; 6], 0), { let (counts, shapes, _) = drawn(false); (counts, shapes) });
+    assert_eq!(([0; 7], 0), { let (counts, shapes, _) = drawn(false); (counts, shapes) });
 }
