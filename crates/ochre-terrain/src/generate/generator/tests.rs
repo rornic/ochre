@@ -3727,7 +3727,8 @@ fn test_sculpted_ground_leaves_no_hole() {
                     let meshes = generate_chunk_mesh_with(chunk_at(c), adjacent, coord, &regions, false);
                     let offset = Vec3::new((dx * size) as f32, (dy * size) as f32, (dz * size) as f32);
                     floor.extend(meshes.floor.iter().map(|t| t.map(|p| p + offset)));
-                    let mesh = meshes.opaque;
+                    // plants are cards, open all round
+                    let (mesh, _) = crate::shadow_mesh::split(meshes.opaque);
                     let (Some(VertexAttributeValues::Float32x3(p)), Some(Indices::U32(i))) =
                         (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.indices())
                     else {

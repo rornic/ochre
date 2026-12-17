@@ -1,4 +1,4 @@
-use super::buffers::{stored_normal, GrassTint, MeshBuffers, UNFOLDED};
+use super::buffers::{stored_normal, GrassTint, MeshBuffers, TEXTURED, UNFOLDED};
 
 use super::mesh::{between, flora_height_code, hash01};
 use super::shading::face_light;
@@ -253,7 +253,7 @@ impl<L: Deref<Target = SkyLight>> Drawing<'_, L> {
         let normal = stored_normal(card.shading);
         let positions: Vec<[f32; 3]> = points.iter().map(|p| p.to_array()).collect();
         self.buffers
-            .push_double_sided_fan(&positions, normal, &uvs, &colors, lit);
+            .push_cutout_fan(&positions, normal, &uvs, &colors, lit);
     }
 
     // The light of the open air next to the block at `coord`, and its own, which a log's cell holds none of.
@@ -402,7 +402,7 @@ fn branch(buffers: &mut MeshBuffers, foot: Vec3, (along, across, shading): (Vec3
         .flat_map(|k| (0..strips).map(move |i| k * row + i))
         .flat_map(|a| [[a, a + row, a + 1], [a + 1, a + row, a + row + 1]])
         .collect();
-    buffers.push_double_sided_mesh(&vertices, light, &triangles);
+    buffers.push_mesh(&vertices, light, &triangles);
 }
 
 /// Draws `tree_box`, not a cuboid, as what it stands for: a bowed trunk prism, crown card or leafy branch; `cell` blocks a cell.
@@ -428,7 +428,12 @@ pub(super) fn far_shape(buffers: &mut MeshBuffers, tree_box: &TreeBox, tint: Vec
         let triangles: Vec<[u32; 3]> = (0..rim)
             .map(|k| [0, 1 + k, 1 + (k + 1) % rim])
             .collect();
-        buffers.push_double_sided_mesh(&vertices, light, &triangles);
+        // drawn with its holes filled, it goes to the solid material, which culls its back
+        if buffers.boxes.is_some_and(|(_, style)| style == TEXTURED) {
+            buffers.push_mesh(&vertices, light, &triangles);
+        } else {
+            buffers.push_double_sided_mesh(&vertices, light, &triangles);
+        }
         return;
     }
     let BoxShape::Trunk { lean, radius } = tree_box.shape else {

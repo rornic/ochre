@@ -622,7 +622,7 @@ pub(super) struct Tuft {
     pub(super) lean: Vec3,
 }
 
-// Flora as two crossed double-sided quads; v = 0 at the top so `foliage.wesl` sways tips; `scale` is blocks per unit.
+// Flora as two crossed quads, seen from both sides; v = 0 at the top so `foliage.wesl` sways tips; `scale` is blocks per unit.
 pub(super) fn push_tuft(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atlas_cell: f32, tint: Vec3, lit: f32) {
     push_clump(buffers, tuft, scale, atlas_cell, tint * FLORA_ROOT_SHADE, tint, lit, 0.0);
 }
@@ -651,7 +651,7 @@ pub(super) fn push_spine(buffers: &mut MeshBuffers, tuft: &Tuft, segments: u32, 
         for s in 0..segments {
             let (low, high) = (s as f32 / segments as f32, (s + 1) as f32 / segments as f32);
             let (v_low, v_high) = (v_offset + 1.0 - low, v_offset + 1.0 - high);
-            buffers.push_double_sided_quad(
+            buffers.push_tiled_quad(
                 [corner(-1.0, high), corner(-1.0, low), corner(1.0, high), corner(1.0, low)],
                 [0.0, 1.0, 0.0],
                 [[u_offset, v_high], [u_offset, v_low], [u_offset + 1.0, v_high], [u_offset + 1.0, v_low]],

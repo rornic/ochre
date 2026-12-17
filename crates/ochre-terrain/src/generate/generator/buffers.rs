@@ -122,27 +122,19 @@ impl MeshBuffers {
         self.push_quad_indices(triangle_start);
     }
 
-    // As `push_tiled_quad`, drawn from both sides: one vertex set with both windings' indices (the material culls one).
-    pub(super) fn push_double_sided_quad(
-        &mut self,
-        positions: [[f32; 3]; 4],
-        normal: [f32; 3],
-        uvs: [[f32; 2]; 4],
-        colors: [[f32; 4]; 4],
-        lights: [f32; 4],
-    ) {
-        let start = self.vertices.len() as u32;
-        self.push_tiled_quad(positions, normal, uvs, colors, lights);
-        self.indices.extend([0, 2, 1, 1, 2, 3].map(|i| start + i));
-    }
-
-    // Triangles over `vertices` (position, normal, uv, colour), drawn from both sides with one light, for tiny shapes.
+    // Triangles over `vertices` (position, normal, uv, colour), drawn from both sides with one light, for tiny shapes the material culls the backs of. The cutout material, which leaves and plants draw with, culls neither side, so they push each triangle once.
     pub(super) fn push_double_sided_mesh(
         &mut self,
         vertices: &[(Vec3, Vec3, [f32; 2], [f32; 4])],
         light: f32,
         triangles: &[[u32; 3]],
     ) {
+        let both: Vec<[u32; 3]> = triangles.iter().flat_map(|&[a, b, c]| [[a, b, c], [a, c, b]]).collect();
+        self.push_mesh(vertices, light, &both);
+    }
+
+    // As `push_double_sided_mesh`, each triangle once: for what the cutout material draws.
+    pub(super) fn push_mesh(&mut self, vertices: &[(Vec3, Vec3, [f32; 2], [f32; 4])], light: f32, triangles: &[[u32; 3]]) {
         let start = self.vertices.len() as u32;
         for &(position, normal, uv, color) in vertices {
             self.vertices.push(Vertex {
@@ -153,14 +145,11 @@ impl MeshBuffers {
             self.colors.push(color);
             self.lights.push(light);
         }
-        for &[a, b, c] in triangles {
-            self.indices
-                .extend([a, b, c, a, c, b].map(|i| start + i));
-        }
+        self.indices.extend(triangles.as_flattened().iter().map(|i| start + i));
     }
 
-    // A fan from the first (centre) position to each rim position, drawn from both sides with one light and normal.
-    pub(super) fn push_double_sided_fan(
+    // A fan from the first (centre) position to each rim position, with one light and normal, each triangle once as the cutout material draws both sides.
+    pub(super) fn push_cutout_fan(
         &mut self,
         positions: &[[f32; 3]],
         normal: [f32; 3],
@@ -181,7 +170,7 @@ impl MeshBuffers {
         let rim = positions.len() as u32 - 1;
         for i in 0..rim {
             let (a, b) = (start + 1 + i, start + 1 + (i + 1) % rim);
-            self.indices.extend([start, a, b, start, b, a]);
+            self.indices.extend([start, a, b]);
         }
     }
 
