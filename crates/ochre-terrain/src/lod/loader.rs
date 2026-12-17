@@ -170,6 +170,11 @@ impl LodLoader {
         self.remesh.push((min, max));
     }
 
+    /// Changes the distance `set_render_distance` never goes below, nearer or further; `update_horizon` then redraws to it.
+    pub fn set_base_render_distance(&mut self, chunks: f32) {
+        self.set_layout = self.set_layout.with_render_distance(chunks);
+    }
+
     /// The render distance as set, which `set_render_distance` never goes below.
     pub fn set_render_distance_chunks(&self) -> f32 {
         self.set_layout.render_distance()

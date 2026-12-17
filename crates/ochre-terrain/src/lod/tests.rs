@@ -732,3 +732,21 @@ fn a_hidden_far_tree_leaves_the_lod_nodes_round_it() {
         assert!(without < with, "level {level}: {with} vertices with the tree and {without} without");
     }
 }
+
+#[test]
+fn test_the_base_render_distance_can_be_brought_nearer_and_back() {
+    let mut lods = loader();
+    let far = lods.set_render_distance_chunks();
+    lods.set_render_distance(far / 2.0);
+    assert_eq!(far, lods.layout().render_distance());
+
+    let levels = lods.layout().max_level;
+    lods.set_base_render_distance(far / 2.0);
+    lods.set_render_distance(far / 2.0);
+    assert_eq!(far / 2.0, lods.layout().render_distance());
+    assert!(lods.layout().max_level < levels && lods.anchor.is_none());
+
+    lods.set_base_render_distance(far);
+    lods.set_render_distance(far);
+    assert_eq!((far, levels), (lods.layout().render_distance(), lods.layout().max_level));
+}
