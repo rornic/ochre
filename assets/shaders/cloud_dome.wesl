@@ -45,9 +45,9 @@ fn scene_distance(frag_coord: vec2<f32>, direction: vec3<f32>) -> f32 {
 const SHAFT_EXTINCTION: f32 = 1.0 / 5000.0;
 // The most of what's behind any ray of rain hides, so the land always shows through.
 const SHAFT_MOST: f32 = 0.6;
-// How far along a ray rain is looked for, and in how many steps.
+// How far along a ray rain is looked for, and the longest step, as the weather changes over cells of about 1100 blocks.
 const SHAFT_REACH: f32 = 30000.0;
-const SHAFT_STEPS: i32 = 16;
+const SHAFT_STEP: f32 = 1875.0;
 // How much sun and sky it's lit by, less under a storm's dark cloud.
 const SHAFT_SUNLIT: f32 = 0.08;
 const SHAFT_SKYLIT: f32 = 0.45;
@@ -65,10 +65,15 @@ fn rain_shafts(eye: vec3<f32>, direction: vec3<f32>, limit: f32, bend: f32, jitt
         return vec4<f32>(0.0);
     }
     let across = length(direction.xz);
-    let stride = min(limit, SHAFT_REACH) / f32(SHAFT_STEPS);
+    // no rain falls over the clouds' undersides, which a climbing ray is past by here (sooner, as the ground bends away)
+    let under = select(SHAFT_REACH, max(BASE - eye.y, 0.0) / max(direction.y, 1e-4), direction.y > 0.0);
+    let reach = min(min(limit, SHAFT_REACH), under);
+    // a ray cut short takes fewer steps, not shorter ones
+    let steps = max(i32(ceil(reach / SHAFT_STEP)), 2);
+    let stride = reach / f32(steps);
     var through = 1.0;
     var gathered = vec3<f32>(0.0);
-    for (var i = 0; i < SHAFT_STEPS; i++) {
+    for (var i = 0; i < steps; i++) {
         let t = (f32(i) + jitter) * stride;
         // where the sample really is, above where it's drawn
         let p = eye + direction * t + vec3<f32>(0.0, bend * t * t * across * across, 0.0);
@@ -128,7 +133,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // interleaved gradient noise, so the shafts' few steps don't band
     let jitter = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
     let shafts = rain_shafts(eye, direction, scene, bend, jitter);
-    let rain = select(vec4<f32>(0.0), lit_clouds(shafts, eye, direction, cloud_shade.x), shafts.w > 0.0005);
+    var rain = vec4<f32>(0.0);
+    if shafts.w > 0.0005 {
+        rain = lit_clouds(shafts, eye, direction, cloud_shade.x);
+    }
     if sampled.w < 0.002 || scene < cloud_entry(eye, direction, bend) {
         return rain;
     }
