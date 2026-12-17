@@ -1218,3 +1218,8 @@ Each change was also switched on and off within one run:
 - **`given_up` leaves early** for anything but a branch: 0.3 ms.
 
 Tried and left out: dropping clumps already shrunk away in the shader (under 0.1 ms once banded), skipping the press loop at a clump's root (nothing, even with 64 presses), and cropping short grass and heath cards to their painted half (0.15 ms of prepass, 0.1 ms of the total, for a shader mask and a limit on repainting the sprites).
+## The slow sky rests, and rain shafts take fewer steps (2026-12-17)
+
+GPU time by pass on an RTX 2060 at 3440x1440 under Xvfb, medians of alternating runs.
+
+- **The sky's light on the land and its air tables are redone one frame in eight.** Bevy rebuilt the light probe's two filtered maps and the transmittance and multiscattering tables every frame, though the sun takes minutes to move and the air never changes. `rest_slow_sky` (`sky.rs`) takes away what those passes read on the other seven, half a turn apart so no frame does both. The probe's 1.27 ms becomes about 0.16 a frame on average, and the tables' pass goes from 0.86 to 0.60, about 1.4 ms in all. A pass that didn't run keeps its last time in the diagnostics, so the log still shows the probe at full price.

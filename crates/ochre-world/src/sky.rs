@@ -6,6 +6,7 @@ use bevy::{
     ecs::{
         bundle::Bundle,
         component::Component,
+        entity::Entity,
         query::{With, Without},
         resource::Resource,
         schedule::IntoScheduleConfigs,
@@ -17,7 +18,11 @@ use bevy::{
         CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLight, DirectionalLightShadowMap, SimulationLightSystems, SunDisk,
     },
     math::{Quat, UVec2, UVec3, Vec3},
-    pbr::{AtmosphereSettings, DistanceFog, FogFalloff},
+    pbr::{
+        generate::{downsampling_system, GeneratorBindGroups},
+        AtmosphereSettings, DistanceFog, FogFalloff, GpuAtmosphereSettings,
+    },
+    render::{Render, RenderApp, RenderSystems},
     time::Time,
     transform::{
         components::{GlobalTransform, Transform},
@@ -358,6 +363,38 @@ fn atmosphere_settings() -> AtmosphereSettings {
     }
 }
 
+// The sky's slow work is redone one frame in this many: its light on the land, and the tables that only change with the air.
+const SLOW_SKY_FRAMES: u32 = 8;
+
+// Whether this is the frame for the sky's light, and whether it's the one for its tables, half a turn apart so no frame does both.
+fn slow_sky_turn(frame: u32) -> (bool, bool) {
+    let turn = frame % SLOW_SKY_FRAMES;
+    (turn == 0, turn == SLOW_SKY_FRAMES / 2)
+}
+
+// Bevy redoes all of it every frame, with no setting to rest it, so this takes away what its passes read. Their textures keep the last turn's result.
+fn rest_slow_sky(
+    mut frame: Local<u32>,
+    mut commands: Commands,
+    probes: Query<Entity, With<GeneratorBindGroups>>,
+    mut skies: Query<&mut GpuAtmosphereSettings>,
+) {
+    let (light, tables) = slow_sky_turn(*frame);
+    *frame = frame.wrapping_add(1);
+    if !light {
+        for probe in &probes {
+            commands.entity(probe).remove::<GeneratorBindGroups>();
+        }
+    }
+    if !tables {
+        // read only for how many workgroups to run by now: the textures and the shaders' copy are already made
+        for mut sky in &mut skies {
+            sky.transmittance_lut_size = UVec2::ZERO;
+            sky.multiscattering_lut_size = UVec2::ZERO;
+        }
+    }
+}
+
 /// The planet, with its ground at y = 0.
 fn spawn_atmosphere(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
     let medium = media.add(ScatteringMedium::earth(256, 256));
@@ -469,6 +506,15 @@ impl Plugin for SkyPlugin {
                 aim_sun_light.after(SimulationLightSystems::UpdateDirectionalLightCascades),
             ),
         );
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(
+                Render,
+                rest_slow_sky
+                    .after(RenderSystems::PrepareBindGroups)
+                    .before(downsampling_system)
+                    .before(RenderSystems::Render),
+            );
+        }
     }
 }
 
@@ -487,6 +533,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn test_the_slow_sky_rests_most_frames_and_never_does_both_halves_in_one() {
+        let turns: Vec<_> = (0..SLOW_SKY_FRAMES * 3).map(slow_sky_turn).collect();
+        assert_eq!(turns.iter().filter(|(light, _)| *light).count(), 3);
+        assert_eq!(turns.iter().filter(|(_, tables)| *tables).count(), 3);
+        assert!(!turns.contains(&(true, true)));
+    }
 
     #[test]
     fn test_a_locked_clock_ignores_the_winding_keys() {
