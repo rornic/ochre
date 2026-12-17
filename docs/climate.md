@@ -30,7 +30,7 @@ Tree density is the map's per-cell density times a grove multiplier from noise a
 
 A game grows more by setting a `Growth` (`growth.rs`, `RegionStore::set_growth`) before any chunk is generated. It can stand plants on stems, put bushes in the carpet, choose the painting and wash of grass ground, and shape each tree. Its answers must be pure functions of the world and the place, as chunks, LOD nodes and the carpet each ask for themselves.
 
-- Plants' stems are drawn at the detail the game gives, their branches as painted cards (`Flora::Branch` game blocks) that cast shadows, in chunks and in LOD cells up to `PLANT_MAX_CELL`. Whole plants bend aside round a body, stems and branches together, most at body height and easing off 3 to 8 blocks over its feet (`plant_parted` in `foliage.wesl`). Near the eye stems slim and branches thin away.
+- Plants' stems are drawn at the detail the game gives, their branches as painted cards (`Flora::Branch` game blocks) that cast shadows, in chunks and in LOD cells up to `PLANT_MAX_CELL`. Past `STEMS_NEAR` (64 blocks) a group's stems have fewer sides and rings. Whole plants bend aside round a body, stems and branches together, most at body height and easing off 3 to 8 blocks over its feet (`plant_parted` in `foliage.wesl`). Near the eye stems slim and branches thin away.
 - Bushes stand in the carpet in two segments, or three over 1.6 blocks, and curve away from a body. Each shrinks away between about 40 and 51 blocks, as one far card grows in at the same distance, which goes between 142 and 152.
 - A tree's trunk may be more than a block wide (`TreeShape::width`). The voxels, crown, mesh and LODs follow it, and it needs its whole foot level.
 

@@ -9,7 +9,7 @@ use super::shading::{
 };
 use super::source::{grid_index, BlockSource, BoxFaces, BoxShape, GridView, TreeFaces};
 use super::terrain::is_solid;
-use super::trees_mesh::{far_shape, mesh_trees};
+use super::trees_mesh::{far_shape, is_stem, mesh_trees, stem};
 use crate::chunk::CHUNK_SIZE;
 use crate::generate::light::SkyLight;
 use crate::generate::light::MAX_LIGHT;
@@ -387,6 +387,7 @@ pub(super) fn mesh_blocks_with(
         opaque.vertices.len(),
         if box_holes { TEXTURED } else { TEXTURED_SOLID },
     ));
+    let mut stems = [MeshBuffers::default(), MeshBuffers::default()];
     for tree_box in source.tree_boxes() {
         let (centre, extent) = (
             (tree_box.min + tree_box.max) / 2.0,
@@ -398,7 +399,15 @@ pub(super) fn mesh_blocks_with(
             tree_box.tint
         };
         if tree_box.shape != BoxShape::Cuboid {
-            far_shape(&mut opaque, tree_box, tint, cell_size as f32, BOX_LIGHT);
+            let cell = cell_size as f32;
+            if !is_stem(tree_box, cell) {
+                far_shape(&mut opaque, tree_box, tint, cell, BOX_LIGHT);
+            } else if cell_size == 1 {
+                stem(&mut stems[0], tree_box, tint, cell, BOX_LIGHT, false);
+                stem(&mut stems[1], tree_box, tint, cell, BOX_LIGHT, true);
+            } else {
+                stem(&mut opaque, tree_box, tint, cell, BOX_LIGHT, true);
+            }
             continue;
         }
         let faces = match tree_box.faces {
@@ -436,6 +445,7 @@ pub(super) fn mesh_blocks_with(
         floor_drawn,
         opaque: opaque.build_mesh(),
         cutout: None,
+        stems: (!stems[0].vertices.is_empty()).then(|| stems.map(|s| s.build_mesh())),
         water: (!water.vertices.is_empty()).then(|| water.build_mesh()),
         spray: (!spray.vertices.is_empty()).then(|| spray.build_mesh()),
         carpet,
@@ -622,7 +632,7 @@ pub(super) struct Tuft {
     pub(super) lean: Vec3,
 }
 
-// Flora as two crossed double-sided quads; v = 0 at the top so `foliage.wesl` sways tips; `scale` is blocks per unit.
+// Flora as two crossed quads, seen from both sides; v = 0 at the top so `foliage.wesl` sways tips; `scale` is blocks per unit.
 pub(super) fn push_tuft(buffers: &mut MeshBuffers, tuft: &Tuft, scale: f32, atlas_cell: f32, tint: Vec3, lit: f32) {
     push_clump(buffers, tuft, scale, atlas_cell, tint * FLORA_ROOT_SHADE, tint, lit, 0.0);
 }
@@ -651,7 +661,7 @@ pub(super) fn push_spine(buffers: &mut MeshBuffers, tuft: &Tuft, segments: u32, 
         for s in 0..segments {
             let (low, high) = (s as f32 / segments as f32, (s + 1) as f32 / segments as f32);
             let (v_low, v_high) = (v_offset + 1.0 - low, v_offset + 1.0 - high);
-            buffers.push_double_sided_quad(
+            buffers.push_tiled_quad(
                 [corner(-1.0, high), corner(-1.0, low), corner(1.0, high), corner(1.0, low)],
                 [0.0, 1.0, 0.0],
                 [[u_offset, v_high], [u_offset, v_low], [u_offset + 1.0, v_high], [u_offset + 1.0, v_low]],

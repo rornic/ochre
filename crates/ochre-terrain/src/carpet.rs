@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use bevy::{
     asset::{Assets, Handle},
-    camera::Camera3d,
+    camera::{visibility::Visibility, Camera3d},
     ecs::{
+        change_detection::DetectChangesMut,
         entity::Entity,
         query::With,
         resource::Resource,
@@ -57,19 +58,20 @@ pub struct CarpetClearings(pub Vec<(Vec3, f32)>);
 #[derive(Resource, Default)]
 pub(crate) struct Presses(Vec<(Vec3, f32, f32)>);
 
-// One mesh a chunk built from its carpet's ground: the carpet itself near the camera, or its bushes' far cards.
+// What's built from a chunk's carpet's ground: the carpet itself near the camera, or its bushes' far cards.
 #[derive(Default)]
 struct Layer {
-    drawn: HashMap<ChunkCoordinate, Entity>,
-    building: HashMap<ChunkCoordinate, Task<Option<Mesh>>>,
+    // each chunk's meshes and how far from the camera each reaches, hidden past there
+    drawn: HashMap<ChunkCoordinate, Vec<(f32, Entity)>>,
+    building: HashMap<ChunkCoordinate, Task<Vec<(f32, Mesh)>>>,
     // drawn meshes a clearing has changed over since they were built
     stale: Vec<ChunkCoordinate>,
 }
 
-type Build = fn(&CarpetGround, &RegionStore, &[(Vec3, f32)]) -> Option<Mesh>;
+type Build = fn(&CarpetGround, &RegionStore, &[(Vec3, f32)]) -> Vec<(f32, Mesh)>;
 
-// Each layer's reach, how it's built and whether it casts a shadow.
-const LAYERS: [(f32, Build, bool); 2] = [(CARPET_REACH, carpet_mesh, true), (BUSH_CARD_REACH, bush_cards_mesh, false)];
+// Each layer's reach and how it's built.
+const LAYERS: [(f32, Build); 2] = [(CARPET_REACH, carpet_mesh), (BUSH_CARD_REACH, bush_cards_mesh)];
 
 #[derive(Resource)]
 pub struct CarpetLoader {
@@ -97,7 +99,7 @@ impl CarpetLoader {
         self.ground.remove(&coord);
         for layer in &mut self.layers {
             layer.building.remove(&coord);
-            if let Some(entity) = layer.drawn.remove(&coord) {
+            for (_, entity) in layer.drawn.remove(&coord).into_iter().flatten() {
                 commands.entity(entity).despawn();
             }
         }
@@ -105,7 +107,7 @@ impl CarpetLoader {
 
     /// How many chunks' carpets are drawn.
     pub fn drawn(&self) -> usize {
-        self.layers[0].drawn.len()
+        self.layers[0].drawn.values().filter(|bands| !bands.is_empty()).count()
     }
 }
 
@@ -189,6 +191,7 @@ pub(crate) fn load_carpets(
     clearings: Option<Res<CarpetClearings>>,
     world: Res<World>,
     camera: Query<&GlobalTransform, With<Camera3d>>,
+    mut drawn: Query<&mut Visibility>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let (Some(mut loader), Ok(camera)) = (loader, camera.single()) else { return };
@@ -207,7 +210,7 @@ pub(crate) fn load_carpets(
     };
     loader.cleared = clearings.to_vec();
     let pool = AsyncComputeTaskPool::get();
-    for (layer, &(reach, build, shadow)) in loader.layers.iter_mut().zip(&LAYERS) {
+    for (layer, &(reach, build)) in loader.layers.iter_mut().zip(&LAYERS) {
         let stale: Vec<ChunkCoordinate> = layer
             .drawn
             .keys()
@@ -230,7 +233,7 @@ pub(crate) fn load_carpets(
             .collect();
         for coord in far {
             layer.building.remove(&coord);
-            if let Some(entity) = layer.drawn.remove(&coord) {
+            for (_, entity) in layer.drawn.remove(&coord).into_iter().flatten() {
                 commands.entity(entity).despawn();
             }
         }
@@ -249,28 +252,42 @@ pub(crate) fn load_carpets(
             layer.stale.retain(|&c| c != coord);
             layer.building.insert(coord, pool.spawn(async move { build(&ground, &regions, &cleared) }));
         }
-        let ready: Vec<(ChunkCoordinate, Option<Mesh>)> = layer
+        let ready: Vec<(ChunkCoordinate, Vec<(f32, Mesh)>)> = layer
             .building
             .iter_mut()
             .filter_map(|(&coord, task)| futures::check_ready(task).map(|mesh| (coord, mesh)))
             .collect();
-        for (coord, mesh) in ready {
+        for (coord, bands) in ready {
             layer.building.remove(&coord);
-            if let Some(old) = layer.drawn.remove(&coord) {
+            for (_, old) in layer.drawn.remove(&coord).into_iter().flatten() {
                 commands.entity(old).despawn();
             }
-            let Some(mesh) = mesh else { continue };
-            let mut entity = commands.spawn((
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(loader.material.clone()),
-                Transform::from_translation(coord.0.as_vec3() * CHUNK_SIZE as f32),
-            ));
-            if !shadow {
-                entity.insert(NotShadowCaster);
+            let spawn = |(reach, mesh)| {
+                let entity = commands.spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(loader.material.clone()),
+                    Transform::from_translation(coord.0.as_vec3() * CHUNK_SIZE as f32),
+                    seen(coord, eye, reach),
+                    // the shadow passes collapse ground flora anyway, after paying for every vertex, see `world_prepass.wesl`
+                    NotShadowCaster,
+                ));
+                (reach, entity.id())
+            };
+            layer.drawn.insert(coord, bands.into_iter().map(spawn).collect());
+        }
+        for (&coord, bands) in &layer.drawn {
+            for &(reach, entity) in bands {
+                if let Ok(mut visibility) = drawn.get_mut(entity) {
+                    visibility.set_if_neq(seen(coord, eye, reach));
+                }
             }
-            layer.drawn.insert(coord, entity.id());
         }
     }
+}
+
+// Whether a mesh of the chunk reaching `reach` blocks from the camera is drawn: past there its clumps have all shrunk away.
+fn seen(coord: ChunkCoordinate, eye: Vec3, reach: f32) -> Visibility {
+    if distance(coord, eye) < reach { Visibility::Inherited } else { Visibility::Hidden }
 }
 
 #[cfg(test)]

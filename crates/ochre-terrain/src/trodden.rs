@@ -165,9 +165,9 @@ impl TroddenField {
         for texel in &mut self.texels {
             if texel[0] > 0 {
                 *texel = if texel[0] <= levels { CLEAR } else { [texel[0] - levels, texel[1], texel[2], 0] };
+                self.dirty = true;
             }
         }
-        self.dirty = true;
     }
 
     /// Clears every press.
@@ -271,7 +271,7 @@ pub(crate) fn upload_fields(mut near: ResMut<TroddenField>, mut far: ResMut<FarT
             continue;
         }
         if let Some(mut image) = images.get_mut(texture) {
-            image.data = Some(field.texels().iter().flatten().copied().collect());
+            image.data = Some(field.texels().as_flattened().to_vec());
         }
     }
 }
@@ -387,6 +387,8 @@ mod tests {
         far.take_dirty();
         far.recentre(Vec3::new(40.0, 0.0, 0.0));
         assert!(!far.take_dirty(), "blank ground scrolled in is no change");
+        far.decay(0.1);
+        assert!(!far.take_dirty(), "nothing pressed has nothing to rise");
         let off = Vec2::new(440.0, -300.0);
         far.stamp(off, 3.0, 0.6, Vec2::X, StampMode::Max);
         assert!(far.take_dirty() && far.sample(off).0 > 0.3, "{:?}", far.sample(off));

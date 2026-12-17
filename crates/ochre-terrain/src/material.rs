@@ -252,7 +252,8 @@ impl Material for ChunkMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = Some(Face::Front);
+        // leaves and plants show both sides, and are meshed once for the two, see `MeshBuffers::push_double_sided_mesh`
+        descriptor.primitive.cull_mode = key.bind_group_data.non_cutout.then_some(Face::Front);
         // the main and shadow passes both sway leaves, see `foliage.wesl`
         let leaf_cell = ShaderDefVal::UInt("LEAF_CELL".into(), Tile::Leaves.atlas_cell() as u32);
         // a plant's stems part round a body with their branches, see `is_stem` in `foliage.wesl`

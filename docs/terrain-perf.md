@@ -1195,3 +1195,32 @@ The 3% is the blend, worked out only in chunks holding more than one loose groun
 Each branch of a broadleaf, slender or umbrella tree is one tapering limb from its trunk's fork, where its logs were joined to all their neighbours. `bench` with no `Growth` set: chunk vertices 116,142 to 112,786 (-2.9%), mesh chunks 827 ms against 830 ms, LOD total 85,081 and carpets 2,040,184 vertices, both the same.
 
 A group's bounds reach 11 blocks past its chunks, from 2, as a giant's limbs reach 10.6 from the trunk whose chunk draws them, and were culled in view. What that costs in groups drawn off screen hasn't been measured.
+
+## The carpet without its waste (2026-12-17)
+
+A grassland at 3440x1440 on the RTX 2060, under Xvfb, three runs of each build in turn. Pass times are scaled to one clock by the passes whose work depends only on the window (TAA, bloom, depth of field, tonemapping, sky), as the card's clock drifted between runs. Median, then range.
+
+| | before | after |
+|---|---|---|
+| GPU total | 32.6 ms (32.0 to 33.1) | 29.5 ms (28.8 to 29.8) |
+| shadow | 5.0 ms (4.9 to 5.4) | 2.2 ms (2.2 to 2.5) |
+| prepass | 3.36 ms (3.36 to 3.38) | 2.60 ms (2.54 to 2.60) |
+| opaque | 8.8 ms (8.7 to 9.0) | 9.3 ms (8.5 to 9.6) |
+| main and prepass vertices | 6.66M | 5.54M |
+
+With no carpet drawn at all the same view costs about 8 ms less than before. In a dense thicket the carpet is worth about 1 ms at most, and the total's ranges overlap.
+
+Each change was also switched on and off within one run:
+
+- **No carpet in the shadow passes** (`NotShadowCaster`): shadow 5.1 to 2.1 ms. Its vertices ran through every cascade only for `world_prepass.wesl` to collapse them.
+- **Bands by fade distance**, each hidden past its reach (`carpet_mesh`): 0.56M fewer vertices a pass, about 0.5 ms each off the prepass and opaque passes.
+- **One sway a vertex** in the prepass, not one for each end of the motion vector: 0.2 to 0.3 ms.
+- **`given_up` leaves early** for anything but a branch: 0.3 ms.
+
+Tried and left out: dropping clumps already shrunk away in the shader (under 0.1 ms once banded), skipping the press loop at a clump's root (nothing, even with 64 presses), and cropping short grass and heath cards to their painted half (0.15 ms of prepass, 0.1 ms of the total, for a shader mask and a limit on repainting the sprites).
+## The slow sky rests, and rain shafts take fewer steps (2026-12-17)
+
+GPU time by pass on an RTX 2060 at 3440x1440 under Xvfb, medians of alternating runs.
+
+- **The sky's light on the land and its air tables are redone one frame in eight.** Bevy rebuilt the light probe's two filtered maps and the transmittance and multiscattering tables every frame, though the sun takes minutes to move and the air never changes. `rest_slow_sky` (`sky.rs`) takes away what those passes read on the other seven, half a turn apart so no frame does both. The probe's 1.27 ms becomes about 0.16 a frame on average, and the tables' pass goes from 0.86 to 0.60, about 1.4 ms in all. A pass that didn't run keeps its last time in the diagnostics, so the log still shows the probe at full price.
+- **A rain shaft's ray takes as many steps as it is long.** Every pixel took 16 steps however soon the land or the cloud base cut its ray short, most of them a few blocks apart. Steps are now 1,875 blocks at most, so a ray to near ground takes two, and one climbing out of the rain stops there. In a daylight storm over water the transparent pass goes from 2.43 to 1.40 ms, and in a night storm over meadow from 5.3 to 3.7 (one run each, scaled to one clock). Two stills of the same moment differ by 0.3 of 255 on average.

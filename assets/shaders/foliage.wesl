@@ -68,10 +68,14 @@ const BRANCH_NEAR: vec2<f32> = vec2<f32>(0.35, 0.9);
 fn given_up(vertex_alpha: f32, world: vec3<f32>, uv: vec2<f32>, threshold: f32) -> bool {
     let across = dpdx(uv);
     let down = dpdy(uv);
+    // past the derivatives, which need uniform control flow
+    if !is_branch(vertex_alpha) {
+        return false;
+    }
     let facing = abs(across.x * down.y - across.y * down.x) / max(dot(across, across) + dot(down, down), 1e-12);
     let great = smoothstep(GREAT_LEAF.x, GREAT_LEAF.y, flora_height(vertex_alpha));
     let kept = max(great, smoothstep(BRANCH_EDGE.x, BRANCH_EDGE.y, facing)) * smoothstep(BRANCH_NEAR.x, BRANCH_NEAR.y, distance(world, eye()));
-    return is_branch(vertex_alpha) && kept <= threshold;
+    return kept <= threshold;
 }
 
 // Whether it's a game block its game made flora, by its slot's bit in `FLORA_GAME_SLOTS`.
