@@ -68,8 +68,8 @@ struct Layer {
 
 type Build = fn(&CarpetGround, &RegionStore, &[(Vec3, f32)]) -> Option<Mesh>;
 
-// Each layer's reach, how it's built and whether it casts a shadow.
-const LAYERS: [(f32, Build, bool); 2] = [(CARPET_REACH, carpet_mesh, true), (BUSH_CARD_REACH, bush_cards_mesh, false)];
+// Each layer's reach and how it's built.
+const LAYERS: [(f32, Build); 2] = [(CARPET_REACH, carpet_mesh), (BUSH_CARD_REACH, bush_cards_mesh)];
 
 #[derive(Resource)]
 pub struct CarpetLoader {
@@ -207,7 +207,7 @@ pub(crate) fn load_carpets(
     };
     loader.cleared = clearings.to_vec();
     let pool = AsyncComputeTaskPool::get();
-    for (layer, &(reach, build, shadow)) in loader.layers.iter_mut().zip(&LAYERS) {
+    for (layer, &(reach, build)) in loader.layers.iter_mut().zip(&LAYERS) {
         let stale: Vec<ChunkCoordinate> = layer
             .drawn
             .keys()
@@ -260,14 +260,13 @@ pub(crate) fn load_carpets(
                 commands.entity(old).despawn();
             }
             let Some(mesh) = mesh else { continue };
-            let mut entity = commands.spawn((
+            let entity = commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(loader.material.clone()),
                 Transform::from_translation(coord.0.as_vec3() * CHUNK_SIZE as f32),
+                // the shadow passes collapse ground flora anyway, after paying for every vertex, see `world_prepass.wesl`
+                NotShadowCaster,
             ));
-            if !shadow {
-                entity.insert(NotShadowCaster);
-            }
             layer.drawn.insert(coord, entity.id());
         }
     }
