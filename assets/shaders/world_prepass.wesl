@@ -33,7 +33,9 @@ fn vertex(vertex_in: prepass_io::Vertex) -> prepass_io::VertexOutput {
     uv = vertex.uv;
 }
     let press = trodden(out.world_position.xyz, vertex.color.a, uv);
-    out.world_position = vec4<f32>(curved(swayed(out.world_position.xyz, vertex.color.a, uv, coarse, globals.time, press)), 1.0);
+    let stood = out.world_position.xyz;
+    let swaying = swayed(stood, vertex.color.a, uv, coarse, globals.time, press);
+    out.world_position = vec4<f32>(curved(swaying), 1.0);
     out.color = vertex.color;
     out.position = position_world_to_clip(out.world_position.xyz);
 @if(VIEW_PROJECTION_ORTHOGRAPHIC) {
@@ -62,7 +64,7 @@ fn vertex(vertex_in: prepass_io::Vertex) -> prepass_io::VertexOutput {
 @if(MOTION_VECTOR_PREPASS) {
     let previous_world_from_local = mesh_functions::get_previous_world_from_local(vertex.instance_index);
     let previous = mesh_functions::mesh_position_local_to_world(previous_world_from_local, vec4<f32>(vertex.position, 1.0));
-    out.previous_world_position = vec4<f32>(curved_last(swayed(previous.xyz, vertex.color.a, uv, coarse, globals.time, press)), 1.0);
+    out.previous_world_position = vec4<f32>(curved_last(previous.xyz + (swaying - stood)), 1.0);
 }
 @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
     out.instance_index = vertex.instance_index;
