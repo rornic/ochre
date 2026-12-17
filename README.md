@@ -33,11 +33,11 @@ You need Rust 1.97.1 or later, and on Linux `libudev-dev` and `pkg-config` (X11 
 
 ## History
 
-I started ochre, originally named rustcraft, back in 2021 as an experiment to build a Minecraft clone using Rust, [specs](https://github.com/amethyst/specs) and [glium](https://github.com/glium/glium).
+I started ochre, originally named rustcraft, back in 2021 as a toy project using Rust, [specs](https://github.com/amethyst/specs) and [glium](https://github.com/glium/glium).
 
-In 2023, I migrated the project over to [Bevy](https://bevy.org/) because I wanted to push render distance out further and got bored of fiddling around with a custom rendering pipeline.
+In 2023, I migrated it over to [Bevy](https://bevy.org/) because I wanted to push render distance out further and got bored of fiddling around with a custom rendering pipeline.
 
-Then I abandoned the project for a while, before coming back in 2026 with renewed interest and Claude Code at my disposal to massively speed up delivery of new features. Since then, I've completed my unfinished octree level of detail (LOD) implementation, revamped terrain generation and beautified the rendering from the old look.
+Then I abandoned the project for a while, before coming back in 2026 with renewed interest and Claude Code to speed up delivery of new features. Since then, it's changed quite a lot.
 
 July 2026:
 
