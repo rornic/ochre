@@ -29,6 +29,11 @@ fn luma(colour: vec3<f32>) -> f32 {
     return dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+// Whether the shadow map can change the light on a face this far from the sun, as `painterly_relief_light` works it out.
+fn shadow_matters(along: f32, leaf: bool, relief: f32) -> bool {
+    return along > max(SHADOW_TRUST_FROM, -mix(WRAP, ROCK_WRAP, select(relief, 0.0, leaf)));
+}
+
 // How lit a face is, 0..1, and the light on it, see `painterly_light`.
 struct Painterly {
     light: vec3<f32>,

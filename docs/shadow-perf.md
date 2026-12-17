@@ -53,6 +53,14 @@ new cloud resolution presets. All 353 workspace unit tests, doc tests and releas
 both the original branch code and the changed code; it is an existing coverage issue, not
 evidence of a new gap from this split.
 
+## Plants on the ground leave the shadow pass (2026-12-17)
+
+Plants cast no shadow, but the vertex shader only collapsed them, so every blade of the carpet and every fern was still fetched and swayed in all four cascades. `shadow_mesh::split_casters` now puts them in a mesh of their own marked `NotShadowCaster`. Branches held up on a plant's stem still cast.
+
+On an RTX 2060 at 3440x1440 the pass fell from 6.5 ms to 5.8 at a spawn on open grass (medians of three runs each, ranges 6.4 to 7.0 and 5.8 to 6.0, scaled to one clock) and by 13% in a thicket (three toggled pairs, none overlapping). Cutting no holes in leaves' shadows saved nothing, so the pass is bound by vertices and draws, not fragments. Three cascades in place of four saved a further 1.3 to 1.6 ms and 512 blocks in place of 1024 saved 0.6 to 0.8, both visible.
+
+The lit faces' lookups of the map are cut too. A face turned far enough from the sun skips them (`shadow_matters`), as the map can't change its light. The sun's half-tone lookups (`light_near` in `world_light.wesl`) take one tap a cascade where the shadow's edge takes nine, and the second is skipped once the first finds light. Together they took the opaque pass from 3.2 to 2.6 times the fixed-work passes in a thicket, about 2 ms, and 0.3 to 0.5 ms on open grass, with no difference in stills.
+
 ## Original baseline
 
 Defaults (1024 blocks, 3 cascades, 2048 maps): bounds 20 / 143 / 1024, texels 0.04 / 0.29 / 2.04 blocks.

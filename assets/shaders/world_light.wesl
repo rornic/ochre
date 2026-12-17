@@ -3,11 +3,12 @@
 import bevy_pbr::render::{
     mesh_view_bindings as view_bindings,
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
-    shadows::fetch_directional_shadow,
+    shadow_sampling::sample_shadow_map_hardware,
+    shadows::{fetch_directional_shadow, get_cascade_index, world_to_directional_light_local},
     view_transformations::position_world_to_view,
 };
 import super::lighting::{direct_moon, open_sky, sun_radiance};
-import super::painterly::{FAR_VISIBILITY, Painterly, painterly_relief_light};
+import super::painterly::{FAR_VISIBILITY, Painterly, painterly_relief_light, shadow_matters};
 import super::sky::SUN_LIGHT;
 import super::cloud_shadow::cloud_shadow;
 import super::curvature::uncurved;
@@ -52,6 +53,28 @@ fn along_face(offset: vec2<f32>, normal: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(flat_offset - normal * dot(flat_offset, normal), 0.0);
 }
 
+// As `fetch_directional_shadow` with one tap a cascade for its nine: enough to find whether light is near, not to draw an edge.
+fn light_near(at: vec4<f32>, normal: vec3<f32>, view_z: f32) -> f32 {
+    let sun = &view_bindings::lights.directional_lights[SUN_LIGHT];
+    let first = get_cascade_index(SUN_LIGHT, view_z);
+    let bound = (*sun).cascades[first].far_bound;
+    let overlap = (1.0 - (*sun).cascades_overlap_proportion) * bound;
+    let next = saturate((-view_z - overlap) / (bound - overlap));
+    var lit = 0.0;
+    for (var i = 0u; i < 2u; i++) {
+        let cascade = first + i;
+        let share = select(1.0 - next, next, i == 1u);
+        if share <= 0.0 || cascade >= (*sun).num_cascades {
+            continue;
+        }
+        let offset = normal * (*sun).shadow_normal_bias * (*sun).cascades[cascade].texel_size + (*sun).direction_to_light * (*sun).shadow_depth_bias;
+        let local = world_to_directional_light_local(SUN_LIGHT, cascade, vec4<f32>(at.xyz + offset, at.w));
+        // off the map's edge is lit, as `fetch_directional_shadow` has it
+        lit += share * select(1.0, sample_shadow_map_hardware(local.xy, local.z, i32((*sun).depth_texture_base_index + cascade)), local.w > 0.0);
+    }
+    return lit;
+}
+
 fn painted_shadow(world_position: vec4<f32>, normal: vec3<f32>, view_z: f32, frag_coord: vec2<f32>) -> f32 {
     let xz = world_position.xz / BRUSH;
     let wobble = vec2<f32>(value_noise(xz), value_noise(xz + 17.3)) - 0.5;
@@ -64,9 +87,11 @@ fn painted_shadow(world_position: vec4<f32>, normal: vec3<f32>, view_z: f32, fra
     let turn = value_noise(xz * 0.5 + 41.7) * 6.2832;
     let reach = (BAND + BAND_GROWTH * -view_z) * vec2<f32>(cos(turn), sin(turn));
     let side = along_face(reach, normalize(normal));
-    let ahead = fetch_directional_shadow(SUN_LIGHT, at + side, normal, view_z, frag_coord);
-    let behind = fetch_directional_shadow(SUN_LIGHT, at - side, normal, view_z, frag_coord);
-    let near_light = max(ahead, behind);
+    var near_light = light_near(at + side, normal, view_z);
+    // past 0.7 it counts as full light below
+    if near_light < 0.7 {
+        near_light = max(near_light, light_near(at - side, normal, view_z));
+    }
     return mix(core, max(core, HALF_TONE), smoothstep(0.3, 0.7, near_light) * near);
 }
 
@@ -99,7 +124,7 @@ fn painterly_world_relief_light(world_position: vec4<f32>, normal: vec3<f32>, sh
     if view_bindings::lights.n_directional_lights > 0u {
         to_sun = view_bindings::lights.directional_lights[SUN_LIGHT].direction_to_light;
         sun = sun_radiance(uncurved(world_position.xyz)) * gate;
-        if any(sun > vec3<f32>(0.0)) {
+        if any(sun > vec3<f32>(0.0)) && shadow_matters(dot(shaded, to_sun), leaf, relief) {
             visibility = sun_shadow(world_position, normal, frag_coord) * cloud_shadow(uncurved(world_position.xyz));
         }
     }

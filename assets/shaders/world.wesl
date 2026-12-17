@@ -168,7 +168,10 @@ fn fragment(
     let sculpt_wide = sculpt_mark >= 3.0;
     let sculpt_side = sculpt_mark - select(0.0, 3.0, sculpt_wide);
     let unbent = uncurved(world_position);
-    let fray = value_noise(unbent.xz * 0.45 + vec2<f32>(unbent.y * 0.3)) + 0.5 * value_noise(unbent.xz * 1.6 + vec2<f32>(7.0, unbent.y));
+    var fray = 0.75;
+    if sculpted {
+        fray = value_noise(unbent.xz * 0.45 + vec2<f32>(unbent.y * 0.3)) + 0.5 * value_noise(unbent.xz * 1.6 + vec2<f32>(7.0, unbent.y));
+    }
     // a band between `nets::OWN_SIDE` and its mirror, frayed no further, so each vertex shows its own material alone
     let narrow = smoothstep(0.38, 0.62, sculpt_weight + (fray / 1.5 - 0.5) * 0.16);
     // a wide one breaks up most at its middle and not at all at its ends, so it meets unblended ground without a line

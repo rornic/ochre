@@ -76,7 +76,7 @@ mod tests {
         // the land's light is world_light.wesl's, which other materials share
         assert!(world.contains("import super::world_light::painterly_world_relief_light;"));
         assert!(world.contains("import super::painterly::painterly_saturation;"));
-        assert!(world_light.contains("import super::painterly::{FAR_VISIBILITY, Painterly, painterly_relief_light};"));
+        assert!(world_light.lines().any(|l| l.starts_with("import super::painterly::{") && l.contains("painterly_relief_light")));
         assert!(painterly.contains("const FAR_VISIBILITY"));
         assert!(painterly.contains("fn painterly_relief_light("));
     }
